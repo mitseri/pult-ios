@@ -1,0 +1,5 @@
+name = "pult-help-bot"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+[vars]
+OWNER = "9199651474"
