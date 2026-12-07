@@ -1,7 +1,8 @@
 """Связка ПК <-> ретранслятор <-> телефон. Пересылает запросы телефона в локальный пульт (core2, 127.0.0.1).
 
   python -X utf8 link.py qr     — новый QR для привязки телефона (одноразовый, 10 минут)
-  python -X utf8 link.py run    — работать (переподключается сама)
+  python -X utf8 link.py show   — то же и открыть картинку QR на экране
+  python -X utf8 link.py run    — работать (переподключается сама; второй экземпляр сразу выходит)
   python -X utf8 link.py list   — привязанные телефоны;  link.py del <имя|начало ключа> — отвязать
 
 Защита: сквозное шифрование (e2e.py), телефон пускается, только если его ключ привязан через QR.
@@ -24,7 +25,10 @@ import websockets
 import e2e
 
 HERE = Path(__file__).resolve().parent
-STATE = Path(os.environ.get("PULT_LINK_STATE") or HERE / "link_state.json")
+DATA = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "PultLink"   # не в OneDrive: тут закрытый ключ
+DATA.mkdir(parents=True, exist_ok=True)
+STATE = Path(os.environ.get("PULT_LINK_STATE") or DATA / "link_state.json")
+LOCK_PORT = 8791         # занятый порт = link.py уже работает
 RELAY = os.environ.get("PULT_RELAY") or "wss://pult-relay.laau-site.workers.dev"
 CORE = os.environ.get("PULT_CORE") or "127.0.0.1:8790"
 KEY_FILE = Path.home() / ".claude" / "remote-control" / "desk_key.dat"
@@ -70,7 +74,7 @@ def make_qr():
     uri = "pult://pair?" + urllib.parse.urlencode({"v": 1, "u": st["relay"], "r": st["room"], "k": pk, "o": otp, "n": name})
     import qrcode
     img = qrcode.make(uri, box_size=8, border=2)
-    out = HERE / "pair_qr.png"
+    out = DATA / "pair_qr.png"
     img.save(out)
     return uri, out
 
@@ -264,10 +268,12 @@ class Link:
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
-    if cmd == "qr":
+    if cmd in ("qr", "show"):
         uri, out = make_qr()
         print(uri)
         print(out)
+        if cmd == "show":
+            os.startfile(out)
     elif cmd == "list":
         for d in load()["devices"]:
             print(d["name"], d["pk"][:10], time.strftime("%d.%m.%Y", time.localtime(d["added"])))
@@ -276,6 +282,17 @@ def main():
         st["devices"] = [d for d in st["devices"] if sys.argv[2] not in (d["name"], d["pk"][:len(sys.argv[2])])]
         save(st)
     else:
+        import socket
+        lock = socket.socket()
+        try:
+            lock.bind(("127.0.0.1", LOCK_PORT))
+        except OSError:
+            return                                   # уже работает
+        if sys.stdout is None:                       # pythonw: пишем в файл
+            lf = DATA / "link.log"
+            if lf.exists() and lf.stat().st_size > 1_000_000:
+                lf.unlink()
+            sys.stdout = sys.stderr = open(lf, "a", encoding="utf-8", buffering=1)
         asyncio.run(Link().run())
 
 
