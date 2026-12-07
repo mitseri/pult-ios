@@ -70,9 +70,9 @@ struct VyborView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { Task { await save(false); dismiss() } } }
                 ToolbarItem(placement: .confirmationAction) { Button("Готово") { Task { await done() } }.fontWeight(.bold) }
-                ToolbarItem(placement: .bottomBar) {
+                if !state.isEmpty { ToolbarItem(placement: .bottomBar) {
                     Text(state).font(.caption.monospaced()).foregroundStyle(Color.pDim)
-                }
+                } }
             }
             .task { await load() }
             .onChange(of: picked) { soon() }

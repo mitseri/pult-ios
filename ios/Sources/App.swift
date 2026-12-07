@@ -46,7 +46,7 @@ struct PultApp: App {
             .environment(store)
             .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
             .tint(.pBlue)
-            .onAppear { if CommandLine.arguments.contains("-dark") { theme = "dark" } }
+            .onAppear { let a = CommandLine.arguments; if a.contains("-demo") { theme = a.contains("-dark") ? "dark" : "light" } }
             .onChange(of: phase) { _, p in
                 if p == .active { store.start(); Task { await store.loadChats() } } else if p == .background { store.stopStream() }
             }
