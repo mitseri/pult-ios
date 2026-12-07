@@ -23,11 +23,7 @@ enum Demo {
         FeedItem(k: "3", who: "claude", at: now - 300, text: "Готово: **страница услуг** с тремя блоками и ценами. Проверил на телефоне — всё ровно.\n\n```choices\n{\"q\": \"Что дальше?\", \"options\": [\"Добавить отзывы\", \"Выложить на сайт\"]}\n```"),
         FeedItem(k: "4", who: "me", at: now - 60, text: "Добавить отзывы"),
         FeedItem(k: "5", who: "tool", at: now - 40, items: ["Ищу отзывы в папке", "Правлю reviews.html"], count: 2),
-        FeedItem(k: "6", who: "claude", at: now - 20, text: "Собрал три варианта блока отзывов, выбери на странице.
-
-```vybor
-{\"id\": \"reviews\", \"title\": \"Блок отзывов\"}
-```"),
+        FeedItem(k: "6", who: "claude", at: now - 20, text: "Собрал три варианта блока отзывов, выбери на странице.\n\n```vybor\n{\"id\": \"reviews\", \"title\": \"Блок отзывов\"}\n```"),
     ]
 
     static let vybor: VyPage = {
