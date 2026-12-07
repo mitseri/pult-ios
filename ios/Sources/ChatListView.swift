@@ -6,6 +6,7 @@ struct ChatListView: View {
     @AppStorage("theme") private var theme = "system"
     @State private var showNew = false
     @State private var showRules = false
+    @State private var showPC = false
     @State private var path: [String] = []
 
     var body: some View {
@@ -31,6 +32,9 @@ struct ChatListView: View {
                         .accessibilityLabel(store.online ? "комп на связи" : "нет связи")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { showPC = true } label: { Image(systemName: "desktopcomputer") }.accessibilityLabel("Компьютер")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showNew = true } label: { Image(systemName: "plus") }
                 }
                 ToolbarItem(placement: .topBarTrailing) { menu }
@@ -40,6 +44,7 @@ struct ChatListView: View {
                     RulesView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showRules = false } } }
                 }
             }
+            .sheet(isPresented: $showPC) { ComputerView() }
             .sheet(isPresented: $showNew) {
                 NewChatView { id in showNew = false; path.append(id) }
             }
