@@ -26,18 +26,9 @@ struct ChatView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 9) {
-                        ForEach(feed) { m in MessageView(m: m, onPick: { pick in Task { await send(pick) } }, onVybor: { vybor = $0 }) }
-                        if status == .working {
-                            HStack(spacing: 7) {
-                                Circle().fill(Color.pMint).frame(width: 8, height: 8)
-                                Text("Claude работает").font(.footnote.monospaced())
-                            }
-                            .foregroundStyle(Color.pMint).padding(.horizontal, 14)
-                        }
-                        Color.clear.frame(height: 1).id("end")
-                    }
-                    .padding(.vertical, 12)
+                    FeedList(feed: feed, working: status == .working,
+                             onPick: { pick in Task { await send(pick) } }, onVybor: { vybor = $0 })
+                        .equatable()
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: feed.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
@@ -137,7 +128,7 @@ struct ChatView: View {
         if store.demo { feed = Demo.feed; return }
         do {
             let r: FeedReply = try await store.api.get("/api/feed?chat=\(chatID)&n=60")
-            feed = r.items
+            if r.items != feed { feed = r.items }
             if let last = r.items.last(where: { $0.who != "tool" }), let at = last.at { store.markRead(chatID, at: at) }
             error = nil
         } catch {
@@ -322,5 +313,30 @@ final class VoiceRecorder {
         try? AVAudioSession.sharedInstance().setActive(false)
         defer { try? FileManager.default.removeItem(at: url) }
         return try? Data(contentsOf: url)
+    }
+}
+
+/// Лента отдельно: набор текста в поле ввода не перерисовывает сообщения.
+private struct FeedList: View, Equatable {
+    let feed: [FeedItem]
+    let working: Bool
+    let onPick: (String) -> Void
+    let onVybor: (VyborRef) -> Void
+
+    static func == (a: FeedList, b: FeedList) -> Bool { a.working == b.working && a.feed == b.feed }
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 9) {
+            ForEach(feed) { m in MessageView(m: m, onPick: onPick, onVybor: onVybor) }
+            if working {
+                HStack(spacing: 7) {
+                    Circle().fill(Color.pMint).frame(width: 8, height: 8)
+                    Text("Claude работает").font(.footnote.monospaced())
+                }
+                .foregroundStyle(Color.pMint).padding(.horizontal, 14)
+            }
+            Color.clear.frame(height: 1).id("end")
+        }
+        .padding(.vertical, 12)
     }
 }
