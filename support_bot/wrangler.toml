@@ -3,3 +3,6 @@ main = "worker.js"
 compatibility_date = "2026-11-01"
 [vars]
 OWNER = "9199651474"
+[[kv_namespaces]]
+binding = "KV"
+id = "d66aaba70f2842d186074b6980fe88a4"

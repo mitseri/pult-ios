@@ -150,3 +150,11 @@ footer a:hover{color:var(--text)}
 .gsteps li:before{content:counter(g);position:absolute;left:22px;top:20px;width:36px;height:36px;border-radius:50%;display:grid;place-content:center;font-weight:700;background:var(--text);color:#0b0d10}
 .gsteps h3{margin:0 0 4px}.gsteps p{color:var(--fog);margin:0}
 @media (max-width:700px){.fgrid{grid-template-columns:1fr}.doc{padding:26px 20px}}
+
+.fcat{margin-top:26px!important}
+.faq{border-radius:16px;background:var(--glass2);border:1px solid var(--edge);margin:8px 0;overflow:hidden}
+.faq summary{padding:14px 18px;cursor:pointer;font-weight:600;list-style:none;display:flex;justify-content:space-between;gap:12px}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary:after{content:"+";color:var(--fog);font-weight:400;transition:transform .3s}
+.faq[open] summary:after{transform:rotate(45deg)}
+.faq p{padding:0 18px 14px;color:var(--fog);margin:0}
