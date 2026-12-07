@@ -72,11 +72,56 @@ def make_qr():
     name = os.environ.get("COMPUTERNAME", "ПК")
     import urllib.parse
     uri = "pult://pair?" + urllib.parse.urlencode({"v": 1, "u": st["relay"], "r": st["room"], "k": pk, "o": otp, "n": name})
+    code = put_code(st["relay"], uri)
     import qrcode
-    img = qrcode.make(uri, box_size=8, border=2)
+    from PIL import Image, ImageDraw, ImageFont
+    qr = qrcode.make(uri, box_size=8, border=2).get_image().convert("RGB")
+    img = Image.new("RGB", (qr.width, qr.height + 110), "white")
+    img.paste(qr, (0, 0))
+    d = ImageDraw.Draw(img)
+    try:
+        f1, f2 = ImageFont.truetype("consola.ttf", 44), ImageFont.truetype("arial.ttf", 20)
+    except OSError:
+        f1 = f2 = ImageFont.load_default()
+    shown = code[:5] + "-" + code[5:] if code else "код недоступен"
+    d.text((qr.width // 2, qr.height + 10), "или введи код в приложении", font=f2, fill="#555", anchor="mt")
+    d.text((qr.width // 2, qr.height + 42), shown, font=f1, fill="black", anchor="mt")
     out = DATA / "pair_qr.png"
     img.save(out)
-    return uri, out
+    return uri, out, shown
+
+
+CODE_ABC = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"   # Crockford base32: без I, L, O, U
+
+
+def code_keys(code):
+    import hashlib
+    return (hashlib.sha256(b"pult-code-id:" + code.encode()).hexdigest(),
+            hashlib.sha256(b"pult-code-key:" + code.encode()).digest())
+
+
+def put_code(relay, uri):
+    """Короткий код (50 бит) -> на ретранслятор кладётся ссылка сопряжения, зашифрованная ключом из кода."""
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+    base = relay.replace("wss://", "https://", 1).replace("ws://", "http://", 1).rstrip("/")
+    for _ in range(3):
+        code = "".join(secrets.choice(CODE_ABC) for _ in range(10))
+        cid, key = code_keys(code)
+        nonce = os.urandom(12)
+        blob = e2e.b64e(nonce + ChaCha20Poly1305(key).encrypt(nonce, uri.encode(), None))
+        req = urllib.request.Request(f"{base}/v1/code/{cid}", data=blob.encode(), method="PUT",
+                                     headers={"Content-Type": "text/plain", "User-Agent": "PultLink/1"})
+        try:
+            urllib.request.urlopen(req, timeout=15).read()
+            return code
+        except urllib.error.HTTPError as e:
+            if e.code != 409:
+                log("код не сохранён:", e.code)
+                return None
+        except OSError as e:
+            log("код не сохранён:", e)
+            return None
+    return None
 
 
 # ---------- запросы к пульту ----------
@@ -276,8 +321,9 @@ class Link:
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
     if cmd in ("qr", "show"):
-        uri, out = make_qr()
+        uri, out, code = make_qr()
         print(uri)
+        print("код:", code)
         print(out)
         if cmd == "show":
             os.startfile(out)

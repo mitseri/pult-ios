@@ -60,6 +60,7 @@ struct PairView: View {
     @State private var tailscale = false
     @State private var step = 0
     @State private var code = ""
+    @State private var pairCode = ""
     @State private var busy = false
     @State private var error: String?
 
@@ -68,7 +69,7 @@ struct PairView: View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Пульт Claude").font(.largeTitle.bold()).foregroundStyle(Color.pText)
             if !tailscale {
-                Text("На компьютере открой программу «Пульт» и нажми «Подключить телефон». Наведи камеру на QR-код.")
+                Text("На компьютере открой программу «Пульт» и нажми «Подключить телефон». Наведи камеру на QR-код или введи код под ним.")
                     .foregroundStyle(Color.pFog)
                 if let error { Text(error).foregroundStyle(Color.pCoral).font(.callout) }
                 Button {
@@ -79,6 +80,17 @@ struct PairView: View {
                         .frame(maxWidth: .infinity).padding(.vertical, 6)
                 }
                 .buttonStyle(.borderedProminent).disabled(busy)
+                HStack(spacing: 10) {
+                    TextField("Код: XXXXX-XXXXX", text: $pairCode)
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                        .font(.title3.monospaced())
+                        .padding(12).background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pLine))
+                        .submitLabel(.go)
+                        .onSubmit { Task { await pairByCode() } }
+                    Button("Войти") { Task { await pairByCode() } }
+                        .buttonStyle(.bordered).disabled(busy || pairCode.count < 10)
+                }
                 Button("Вставить ссылку из буфера") {
                     if let s = UIPasteboard.general.string { Task { await pair(s) } }
                 }
@@ -137,6 +149,17 @@ struct PairView: View {
         defer { busy = false }
         do {
             try await store.pairQR(text)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func pairByCode() async {
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await store.pairCode(pairCode)
         } catch {
             self.error = error.localizedDescription
         }

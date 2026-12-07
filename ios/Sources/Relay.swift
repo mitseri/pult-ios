@@ -23,6 +23,41 @@ struct RelayPair: Codable {
     }
 }
 
+/// Вход по короткому коду с экрана ПК: ретранслятор хранит ссылку сопряжения, зашифрованную ключом из кода.
+enum PairCode {
+    static let relay = "https://pult-relay.laau-site.workers.dev"
+    static let abc = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+
+    static func normalize(_ s: String) -> String? {
+        var out = ""
+        for ch in s.uppercased() {
+            if ch == " " || ch == "-" { continue }
+            let c: Character = ch == "O" ? "0" : (ch == "I" || ch == "L") ? "1" : ch
+            guard abc.contains(c) else { return nil }
+            out.append(c)
+        }
+        return out.count == 10 ? out : nil
+    }
+
+    static func fetch(_ input: String) async throws -> String {
+        guard let code = normalize(input) else { throw APIError(message: "Код — 10 букв и цифр с экрана компьютера.") }
+        let id = SHA256.hash(data: Data(("pult-code-id:" + code).utf8)).map { String(format: "%02x", $0) }.joined()
+        let key = SymmetricKey(data: SHA256.hash(data: Data(("pult-code-key:" + code).utf8)))
+        var req = URLRequest(url: URL(string: "\(relay)/v1/code/\(id)")!)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            throw APIError(message: "Код не найден или устарел — покажи на ПК новый.")
+        }
+        guard let blob = B64.dec(String(decoding: data, as: UTF8.self)),
+              let box = try? ChaChaPoly.SealedBox(combined: blob),
+              let plain = try? ChaChaPoly.open(box, using: key) else {
+            throw APIError(message: "Код не подошёл.")
+        }
+        return String(decoding: plain, as: UTF8.self)
+    }
+}
+
 enum B64 {
     static func enc(_ d: Data) -> String {
         d.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")

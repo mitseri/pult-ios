@@ -36,6 +36,10 @@ final class Store {
 
     // MARK: вход по QR с экрана компьютера (основной способ, без Tailscale)
 
+    func pairCode(_ code: String) async throws {
+        try await pairQR(try await PairCode.fetch(code))
+    }
+
     func pairQR(_ text: String) async throws {
         guard let parsed = RelayPair.parse(text) else { throw APIError(message: "Это не QR пульта.") }
         let pair = parsed.0

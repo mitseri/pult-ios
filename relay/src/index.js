@@ -6,6 +6,8 @@ const ROOM_RE = /^[A-Za-z0-9_-]{22,64}$/;
 const MAX_PHONES = 8;
 const MAX_FRAME = 1024 * 1024;       // предел кадра Cloudflare — 1 МиБ
 const PHONE_RATE = 120;              // кадров в минуту с одного телефона
+const CODE_TTL = 10 * 60 * 1000;     // код входа живёт 10 минут
+const CODE_MAX = 4096;
 
 async function sha256(s) {
   const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
@@ -23,6 +25,12 @@ export default {
   async fetch(req, env) {
     const u = new URL(req.url);
     if (u.pathname === "/" || u.pathname === "/health") return new Response("ok");
+    // Вход по короткому коду: ПК кладёт зашифрованную ссылку сопряжения под хэшем кода, телефон забирает один раз.
+    const c = u.pathname.match(/^\/v1\/code\/([0-9a-f]{64})$/);
+    if (c) {
+      if (req.method !== "GET" && req.method !== "PUT") return new Response("method", { status: 405 });
+      return env.ROOMS.get(env.ROOMS.idFromName("code:" + c[1])).fetch(req);
+    }
     const m = u.pathname.match(/^\/v1\/(pc|ph)\/([^/]+)$/);
     if (!m || !ROOM_RE.test(m[2])) return new Response("not found", { status: 404 });
     if (req.headers.get("Upgrade") !== "websocket") return new Response("need websocket", { status: 426 });
@@ -34,6 +42,7 @@ export default {
 export class Room extends DurableObject {
   async fetch(req) {
     const u = new URL(req.url);
+    if (u.pathname.startsWith("/v1/code/")) return this.code(req);
     const role = u.pathname.split("/")[2];
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
@@ -61,6 +70,26 @@ export class Room extends DurableObject {
       this.toPc({ t: "open", sid });
     }
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async code(req) {
+    const now = Date.now();
+    const saved = await this.ctx.storage.get("code");
+    if (req.method === "PUT") {
+      const body = await req.text();
+      if (body.length < 16 || body.length > CODE_MAX || !/^[A-Za-z0-9_-]+$/.test(body)) return new Response("bad", { status: 400 });
+      if (saved && saved.until > now) return new Response("exists", { status: 409 });
+      await this.ctx.storage.put("code", { d: body, until: now + CODE_TTL });
+      await this.ctx.storage.setAlarm(now + CODE_TTL);
+      return new Response("ok");
+    }
+    if (!saved || saved.until <= now) return new Response("no code", { status: 404 });
+    await this.ctx.storage.deleteAll();                 // одноразовый
+    return new Response(saved.d, { headers: { "Cache-Control": "no-store" } });
+  }
+
+  async alarm() {
+    await this.ctx.storage.deleteAll();
   }
 
   phones() {
