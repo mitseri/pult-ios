@@ -1,0 +1,283 @@
+import CryptoKit
+import Foundation
+import UIKit
+
+// Связь через ретранслятор (Cloudflare) со сквозным шифрованием — как pc/e2e.py и pc/link.py.
+// Ретранслятор видит только шифр; ключ ПК телефон берёт из QR.
+
+/// Что лежит в QR: pult://pair?v=1&u=<relay>&r=<комната>&k=<ключ ПК>&o=<разовый код>&n=<имя ПК>
+struct RelayPair: Codable {
+    var u: String
+    var r: String
+    var k: String
+    var n: String
+
+    static func parse(_ text: String) -> (RelayPair, otp: String)? {
+        guard let c = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              c.scheme == "pult", c.host == "pair" else { return nil }
+        var q: [String: String] = [:]
+        for it in c.queryItems ?? [] { q[it.name] = it.value ?? "" }
+        guard q["v"] == "1", let u = q["u"], u.hasPrefix("wss://"), let r = q["r"], !r.isEmpty,
+              let k = q["k"], B64.dec(k)?.count == 32, let o = q["o"], !o.isEmpty else { return nil }
+        return (RelayPair(u: u, r: r, k: k, n: q["n"] ?? "ПК"), o)
+    }
+}
+
+enum B64 {
+    static func enc(_ d: Data) -> String {
+        d.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    static func dec(_ s: String) -> Data? {
+        var t = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while t.count % 4 != 0 { t += "=" }
+        return Data(base64Encoded: t)
+    }
+}
+
+/// Ключи одного подключения: X25519 (стат.+разовые) -> HKDF-SHA256 -> ChaCha20-Poly1305, счётчик в nonce.
+final class E2ESession {
+    private let tx: SymmetricKey
+    private let rx: SymmetricKey
+    private var ntx: UInt64 = 0
+    private var nrx: UInt64 = 0
+
+    init(myStatic: Curve25519.KeyAgreement.PrivateKey, pcStatic: Data, myEph: Curve25519.KeyAgreement.PrivateKey,
+         pcEph: Data, nPhone: Data, nPc: Data) throws {
+        let ss = try myStatic.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: pcStatic))
+        let ee = try myEph.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: pcEph))
+        var ikm = ss.withUnsafeBytes { Data($0) }
+        ikm.append(ee.withUnsafeBytes { Data($0) })
+        let okm = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: ikm), salt: nPhone + nPc,
+                                         info: Data("pult/1".utf8), outputByteCount: 64)
+        let b = okm.withUnsafeBytes { Data($0) }
+        tx = SymmetricKey(data: b.prefix(32))      // телефон -> ПК
+        rx = SymmetricKey(data: b.suffix(32))      // ПК -> телефон
+    }
+
+    private static func nonce(_ i: UInt64) throws -> ChaChaPoly.Nonce {
+        var d = Data(count: 4)
+        withUnsafeBytes(of: i.bigEndian) { d.append(contentsOf: $0) }
+        return try ChaChaPoly.Nonce(data: d)
+    }
+
+    func seal(_ obj: [String: Any]) throws -> String {
+        let pt = try JSONSerialization.data(withJSONObject: obj)
+        let box = try ChaChaPoly.seal(pt, using: tx, nonce: Self.nonce(ntx))
+        ntx += 1
+        let frame = try JSONSerialization.data(withJSONObject: ["c": B64.enc(box.ciphertext + box.tag)])
+        return String(decoding: frame, as: UTF8.self)
+    }
+
+    func open(_ frame: String) throws -> [String: Any] {
+        guard let o = try JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
+              let c = o["c"] as? String, let ct = B64.dec(c), ct.count >= 16 else { throw APIError(message: "Битый кадр") }
+        let box = try ChaChaPoly.SealedBox(nonce: Self.nonce(nrx), ciphertext: ct.dropLast(16), tag: ct.suffix(16))
+        let pt = try ChaChaPoly.open(box, using: rx)
+        nrx += 1
+        guard let obj = try JSONSerialization.jsonObject(with: pt) as? [String: Any] else { throw APIError(message: "Битый кадр") }
+        return obj
+    }
+}
+
+/// Одно WebSocket-подключение к ретранслятору. Запросы и поток событий идут по нему вперемешку, по id.
+@MainActor
+final class RelayConn {
+    static let unpaired = "Телефон отвязан на компьютере."
+
+    let pair: RelayPair
+    private var otp: String?
+    private let sk: Curve25519.KeyAgreement.PrivateKey
+    private var ws: URLSessionWebSocketTask?
+    private var sess: E2ESession?
+    private var connecting: Task<Void, Error>?
+    private var nextId = 1
+    private var waiters: [Int: CheckedContinuation<(Int, Data), Error>] = [:]
+    private var parts: [Int: [Int: String]] = [:]
+    private var streams: [Int: AsyncThrowingStream<String, Error>.Continuation] = [:]
+
+    init(pair: RelayPair, otp: String? = nil) {
+        self.pair = pair
+        self.otp = otp
+        if let s = Keychain.get("phoneKey"), let d = B64.dec(s), let k = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: d) {
+            sk = k
+        } else {
+            sk = Curve25519.KeyAgreement.PrivateKey()
+            Keychain.set(B64.enc(sk.rawRepresentation), for: "phoneKey")
+        }
+    }
+
+    // MARK: подключение
+
+    func ensure() async throws {
+        if sess != nil, ws != nil { return }
+        if let c = connecting { return try await c.value }
+        let t = Task { try await connect() }
+        connecting = t
+        defer { connecting = nil }
+        try await t.value
+    }
+
+    private func recv(_ ws: URLSessionWebSocketTask) async throws -> String {
+        while true {
+            switch try await ws.receive() {
+            case .string(let s): if s != "pong" { return s }
+            case .data(let d): return String(decoding: d, as: UTF8.self)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func recvJSON(_ ws: URLSessionWebSocketTask) async throws -> [String: Any] {
+        let s = try await recv(ws)
+        return (try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any]) ?? [:]
+    }
+
+    private func connect() async throws {
+        guard let url = URL(string: "\(pair.u)/v1/ph/\(pair.r)"), let pcKey = B64.dec(pair.k) else {
+            throw APIError(message: "Неверный QR")
+        }
+        let ws = URLSession.shared.webSocketTask(with: url)
+        ws.maximumMessageSize = 4 << 20
+        ws.resume()
+        do {
+            let hello = try await recvJSON(ws)
+            guard hello["t"] as? String == "hello" else { throw APIError(message: "Ретранслятор не ответил") }
+            if hello["pc"] as? Bool != true { throw APIError(message: "Компьютер «\(pair.n)» не в сети") }
+
+            let eph = Curve25519.KeyAgreement.PrivateKey()
+            let n = Data((0..<16).map { _ in UInt8.random(in: 0...255) })
+            let hi: [String: Any] = ["t": "hi", "v": 1, "pk": B64.enc(sk.publicKey.rawRepresentation),
+                                     "e": B64.enc(eph.publicKey.rawRepresentation), "n": B64.enc(n)]
+            try await ws.send(.string(String(decoding: try JSONSerialization.data(withJSONObject: hi), as: UTF8.self)))
+            let back = try await recvJSON(ws)
+            guard back["t"] as? String == "hi", let pe = (back["e"] as? String).flatMap(B64.dec), pe.count == 32,
+                  let pn = (back["n"] as? String).flatMap(B64.dec), pn.count == 16 else { throw APIError(message: "Компьютер не ответил") }
+            let s = try E2ESession(myStatic: sk, pcStatic: pcKey, myEph: eph, pcEph: pe, nPhone: n, nPc: pn)
+            let ready = try s.open(try await recv(ws))
+            if ready["paired"] as? Bool != true {
+                guard let o = otp else { throw APIError(message: Self.unpaired) }
+                try await ws.send(.string(try s.seal(["t": "pair", "o": o, "name": UIDevice.current.name])))
+                let r = try s.open(try await recv(ws))
+                guard r["ok"] as? Bool == true else { throw APIError(message: r["error"] as? String ?? "Компьютер не принял QR") }
+                otp = nil
+            }
+            self.ws = ws
+            self.sess = s
+            Task { await self.readLoop(ws) }
+            Task { await self.pingLoop(ws) }
+        } catch {
+            ws.cancel(with: .goingAway, reason: nil)
+            throw error
+        }
+    }
+
+    private func pingLoop(_ ws: URLSessionWebSocketTask) async {
+        while self.ws === ws {
+            try? await Task.sleep(nanoseconds: 25_000_000_000)
+            if self.ws === ws { try? await ws.send(.string("ping")) }
+        }
+    }
+
+    private func readLoop(_ ws: URLSessionWebSocketTask) async {
+        do {
+            while true {
+                let frame = try await recv(ws)
+                guard let s = sess, self.ws === ws else { return }
+                if (try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any])?["t"] as? String == "pc" {
+                    // ПК вышел или переподключился: старое рукопожатие больше не действует
+                    return drop(APIError(message: "Компьютер переподключается"))
+                }
+                dispatch(try s.open(frame))
+            }
+        } catch {
+            drop(error)
+        }
+    }
+
+    private func dispatch(_ m: [String: Any]) {
+        guard let id = m["id"] as? Int else { return }
+        if let ev = m["ev"] as? String { streams[id]?.yield(ev); return }
+        if m["end"] != nil { streams.removeValue(forKey: id)?.finish(throwing: APIError(message: "поток закрыт")); return }
+        let status = m["s"] as? Int ?? 0
+        if let j = m["j"] as? String {
+            waiters.removeValue(forKey: id)?.resume(returning: (status, Data(j.utf8)))
+            return
+        }
+        if let raw = m["raw"] as? String, let i = m["part"] as? Int, let of = m["of"] as? Int {
+            var got = parts[id] ?? [:]
+            got[i] = raw
+            if got.count < of { parts[id] = got; return }
+            parts[id] = nil
+            let joined = (0..<of).map { got[$0] ?? "" }.joined()
+            waiters.removeValue(forKey: id)?.resume(returning: (status, Data(base64Encoded: joined) ?? Data()))
+        }
+    }
+
+    /// Связь оборвалась: все ждущие запросы и потоки получают ошибку, следующее обращение подключится заново.
+    func drop(_ error: Error = APIError(message: "Связь прервалась")) {
+        ws?.cancel(with: .goingAway, reason: nil)
+        ws = nil
+        sess = nil
+        parts = [:]
+        let w = waiters
+        waiters = [:]
+        w.values.forEach { $0.resume(throwing: error) }
+        let st = streams
+        streams = [:]
+        st.values.forEach { $0.finish(throwing: error) }
+    }
+
+    private func send(_ obj: [String: Any]) async throws {
+        guard let ws, let sess else { throw APIError(message: "Нет связи") }
+        try await ws.send(.string(try sess.seal(obj)))
+    }
+
+    // MARK: запросы
+
+    func request(method: String, path: String, body: Data?, ctype: String?, headers: [String: String]) async throws -> (Int, Data) {
+        try await ensure()
+        let id = nextId
+        nextId += 1
+        var msg: [String: Any] = ["id": id, "m": method, "p": path]
+        if let body {
+            msg["raw"] = body.base64EncodedString()
+            msg["ct"] = ctype ?? "application/octet-stream"
+        }
+        if !headers.isEmpty { msg["h"] = headers }
+        return try await withCheckedThrowingContinuation { cont in
+            waiters[id] = cont
+            Task {
+                do {
+                    try await self.send(msg)
+                } catch {
+                    self.waiters.removeValue(forKey: id)?.resume(throwing: error)
+                }
+            }
+            Task {                                               // не ждать вечно
+                try? await Task.sleep(nanoseconds: 120_000_000_000)
+                self.waiters.removeValue(forKey: id)?.resume(throwing: APIError(message: "Компьютер не ответил"))
+            }
+        }
+    }
+
+    /// Поток событий пульта: строки JSON, как «data: …» в SSE.
+    func events(path: String) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { cont in
+            let t = Task {
+                do {
+                    try await self.ensure()
+                    let id = self.nextId
+                    self.nextId += 1
+                    self.streams[id] = cont
+                    cont.onTermination = { _ in Task { @MainActor in self.streams[id] = nil } }
+                    try await self.send(["id": id, "m": "EVENTS", "p": path])
+                } catch {
+                    cont.finish(throwing: error)
+                }
+            }
+            _ = t
+        }
+    }
+}

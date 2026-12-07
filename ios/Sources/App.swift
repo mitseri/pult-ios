@@ -56,6 +56,8 @@ struct PultApp: App {
 
 struct PairView: View {
     @Environment(Store.self) private var store
+    @State private var scanning = false
+    @State private var tailscale = false
     @State private var step = 0
     @State private var code = ""
     @State private var busy = false
@@ -65,33 +67,79 @@ struct PairView: View {
         @Bindable var store = store
         VStack(alignment: .leading, spacing: 18) {
             Text("Пульт Claude").font(.largeTitle.bold()).foregroundStyle(Color.pText)
-            Text(step == 0 ? "Адрес компа в Tailscale, как у веб-пульта." : "Код пришёл в Telegram. Действует 5 минут.")
-                .foregroundStyle(Color.pFog)
-            if step == 0 {
-                TextField("mitseri.….ts.net:8443", text: $store.address)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    .padding(12).background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pLine))
+            if !tailscale {
+                Text("На компьютере открой программу «Пульт» и нажми «Подключить телефон». Наведи камеру на QR-код.")
+                    .foregroundStyle(Color.pFog)
+                if let error { Text(error).foregroundStyle(Color.pCoral).font(.callout) }
+                Button {
+                    error = nil
+                    scanning = true
+                } label: {
+                    Label(busy ? "Подключаюсь…" : "Сканировать QR", systemImage: "qrcode.viewfinder")
+                        .frame(maxWidth: .infinity).padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent).disabled(busy)
+                Button("Вставить ссылку из буфера") {
+                    if let s = UIPasteboard.general.string { Task { await pair(s) } }
+                }
+                .foregroundStyle(Color.pBlue).disabled(busy)
+                Spacer()
+                Button("Подключиться через Tailscale") { error = nil; tailscale = true }
+                    .font(.footnote).foregroundStyle(Color.pDim)
             } else {
-                TextField("Код из 6 цифр", text: $code)
-                    .keyboardType(.numberPad).font(.title2.monospacedDigit())
-                    .padding(12).background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pLine))
+                Text(step == 0 ? "Адрес компа в Tailscale, как у веб-пульта." : "Код пришёл в Telegram. Действует 5 минут.")
+                    .foregroundStyle(Color.pFog)
+                if step == 0 {
+                    TextField("имя-компа.….ts.net:8443", text: $store.address)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                        .padding(12).background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pLine))
+                } else {
+                    TextField("Код из 6 цифр", text: $code)
+                        .keyboardType(.numberPad).font(.title2.monospacedDigit())
+                        .padding(12).background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pLine))
+                }
+                if let error { Text(error).foregroundStyle(Color.pCoral).font(.callout) }
+                Button {
+                    Task { await go() }
+                } label: {
+                    Text(step == 0 ? "Получить код" : "Войти").frame(maxWidth: .infinity).padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent).disabled(busy)
+                Button("Назад") {
+                    if step == 1 { step = 0; code = "" } else { tailscale = false }
+                    error = nil
+                }
+                .foregroundStyle(Color.pDim)
+                Spacer()
             }
-            if let error { Text(error).foregroundStyle(Color.pCoral).font(.callout) }
-            Button {
-                Task { await go() }
-            } label: {
-                Text(step == 0 ? "Получить код" : "Войти").frame(maxWidth: .infinity).padding(.vertical, 6)
-            }
-            .buttonStyle(.borderedProminent).disabled(busy)
-            if step == 1 {
-                Button("Назад") { step = 0; code = ""; error = nil }.foregroundStyle(Color.pDim)
-            }
-            Spacer()
         }
         .padding(24)
         .background(Color.pBg.ignoresSafeArea())
+        .sheet(isPresented: $scanning) {
+            ZStack(alignment: .top) {
+                QRScanner { text in
+                    scanning = false
+                    Task { await pair(text) }
+                }
+                .ignoresSafeArea()
+                Text("Наведи на QR-код на экране компьютера")
+                    .font(.callout).padding(10).background(.ultraThinMaterial, in: Capsule()).padding(.top, 24)
+            }
+        }
+        .onOpenURL { url in Task { await pair(url.absoluteString) } }
+    }
+
+    private func pair(_ text: String) async {
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await store.pairQR(text)
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func go() async {

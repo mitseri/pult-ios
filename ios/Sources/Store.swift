@@ -22,9 +22,32 @@ final class Store {
     init() {
         let key = Keychain.get("deviceKey")
         let base = API.url(from: UserDefaults.standard.string(forKey: "address") ?? "") ?? URL(string: "https://localhost")!
-        api = API(base: base, key: key)
-        paired = key != nil
+        var relay: RelayConn?
+        if let s = Keychain.get("relayPair"), let p = try? JSONDecoder().decode(RelayPair.self, from: Data(s.utf8)) {
+            relay = RelayConn(pair: p)
+        }
+        api = API(base: base, key: key, relay: relay)
+        paired = key != nil || relay != nil
         if demo { paired = true; chats = Demo.chats; run = ["s1": "working"] }
+    }
+
+    /// Имя компьютера, к которому привязан телефон (через ретранслятор).
+    var pcName: String? { api.relay?.pair.n }
+
+    // MARK: вход по QR с экрана компьютера (основной способ, без Tailscale)
+
+    func pairQR(_ text: String) async throws {
+        guard let parsed = RelayPair.parse(text) else { throw APIError(message: "Это не QR пульта.") }
+        let pair = parsed.0
+        let conn = RelayConn(pair: pair, otp: parsed.otp)
+        try await conn.ensure()                               // рукопожатие + привязка разовым кодом
+        Keychain.set(String(decoding: try JSONEncoder().encode(pair), as: UTF8.self), for: "relayPair")
+        Keychain.set(nil, for: "deviceKey")
+        api.relay?.drop()
+        api = API(base: api.base, key: nil, relay: conn)
+        paired = true
+        start()
+        await loadChats()
     }
 
     // MARK: вход по коду (первая версия: код приходит в Telegram владельца ПК)
@@ -42,6 +65,7 @@ final class Store {
         let r: Reply = try await api.post("/api/pair/finish", ["code": code, "name": UIDevice.current.name + " (приложение)"])
         guard let key = r.key else { throw APIError(message: "Комп не выдал ключ.") }
         Keychain.set(key, for: "deviceKey")
+        Keychain.set(nil, for: "relayPair")
         api.key = key
         paired = true
         start()
@@ -49,7 +73,11 @@ final class Store {
 
     func logout() {
         Keychain.set(nil, for: "deviceKey")
+        Keychain.set(nil, for: "relayPair")
         stream?.cancel()
+        stream = nil
+        api.relay?.drop()
+        api.relay = nil
         api.key = nil
         paired = false
         chats = []
@@ -70,7 +98,8 @@ final class Store {
                         await self.handle(ev)
                     }
                 } catch {
-                    if (error as? APIError)?.message == "нет доступа" { self.logout(); return }
+                    let m = (error as? APIError)?.message
+                    if m == "нет доступа" || m == RelayConn.unpaired { self.logout(); return }
                 }
                 self.online = false
                 try? await Task.sleep(nanoseconds: delay * 1_000_000_000)

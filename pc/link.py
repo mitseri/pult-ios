@@ -84,13 +84,19 @@ def core_key():
     return KEY_FILE.read_text(encoding="utf-8").strip()
 
 
-def core_req(m, p, body=None, ctype=None, stream=False):
+FWD_HEADERS = {"X-Upload-Id", "X-Offset", "X-Last", "X-Name"}     # заголовки загрузки файла, остальные не пускаем
+
+
+def core_req(m, p, body=None, ctype=None, stream=False, headers=None):
     req = urllib.request.Request(f"http://{CORE}{p}", data=body, method=m)
     req.add_header("Host", CORE)
     req.add_header("X-Desk-Key", core_key())
     req.add_header("User-Agent", "PultLink iPhone")
     if ctype:
         req.add_header("Content-Type", ctype)
+    for k, v in (headers or {}).items():
+        if k in FWD_HEADERS:
+            req.add_header(k, str(v)[:200])
     try:
         return urllib.request.urlopen(req, timeout=None if stream else 120)
     except urllib.error.HTTPError as e:
@@ -170,7 +176,8 @@ class Phone:
             body, ctype = base64.b64decode(msg["raw"]), msg.get("ct") or "application/octet-stream"
         elif "b" in msg:
             body, ctype = json.dumps(msg["b"], ensure_ascii=False).encode(), "application/json"
-        r = await asyncio.to_thread(core_req, m, p, body, ctype)
+        h = msg.get("h") if isinstance(msg.get("h"), dict) else None
+        r = await asyncio.to_thread(core_req, m, p, body, ctype, False, h)
         data, ct = await asyncio.to_thread(r.read), r.headers.get("Content-Type", "")
         status = getattr(r, "status", None) or r.code
         if ct.startswith("application/json"):

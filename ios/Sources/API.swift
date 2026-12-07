@@ -94,15 +94,18 @@ struct APIError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-// MARK: - Запросы к пульту (сейчас напрямую через Tailscale; потом — через ретранслятор)
+// MARK: - Запросы к пульту: через ретранслятор (relay != nil) или напрямую (Tailscale)
 
+@MainActor
 final class API {
     var base: URL
     var key: String?
+    var relay: RelayConn?
 
-    init(base: URL, key: String?) {
+    init(base: URL, key: String?, relay: RelayConn? = nil) {
         self.base = base
         self.key = key
+        self.relay = relay
     }
 
     static func url(from text: String) -> URL? {
@@ -125,18 +128,26 @@ final class API {
         return r
     }
 
-    private func run<T: Decodable>(_ r: URLRequest) async throws -> T {
-        let (data, resp) = try await URLSession.shared.data(for: r)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+    /// Один запрос любым путём. Ошибка сервера — APIError с его текстом.
+    private func call(_ path: String, method: String = "GET", body: Data? = nil,
+                      ctype: String? = nil, headers: [String: String] = [:]) async throws -> Data {
+        let code: Int
+        let data: Data
+        if let relay {
+            (code, data) = try await relay.request(method: method, path: path, body: body, ctype: ctype, headers: headers)
+        } else {
+            let (d, resp) = try await URLSession.shared.data(for: request(path, method: method, body: body, ctype: ctype, headers: headers))
+            (code, data) = ((resp as? HTTPURLResponse)?.statusCode ?? 0, d)
+        }
         if !(200..<300).contains(code) {
             let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
             throw APIError(message: msg ?? "Ошибка \(code)")
         }
-        return try JSONDecoder().decode(T.self, from: data)
+        return data
     }
 
     func get<T: Decodable>(_ path: String) async throws -> T {
-        try await run(request(path))
+        try JSONDecoder().decode(T.self, from: try await call(path))
     }
 
     /// Ответ как словарь (страницы выбора — свободный JSON).
@@ -147,26 +158,36 @@ final class API {
     }
 
     func data(_ path: String) async throws -> Data {
-        let (d, resp) = try await URLSession.shared.data(for: request(path))
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if !(200..<300).contains(code) {
-            let msg = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["error"] as? String
-            throw APIError(message: msg ?? "Ошибка \(code)")
-        }
-        return d
+        try await call(path)
     }
 
     func post<T: Decodable>(_ path: String, _ body: [String: Any]) async throws -> T {
         let data = try JSONSerialization.data(withJSONObject: body)
-        return try await run(request(path, method: "POST", body: data, ctype: "application/json"))
+        return try JSONDecoder().decode(T.self, from: try await call(path, method: "POST", body: data, ctype: "application/json"))
     }
 
     func raw<T: Decodable>(_ path: String, _ data: Data, ctype: String, headers: [String: String] = [:]) async throws -> T {
-        try await run(request(path, method: "POST", body: data, ctype: ctype, headers: headers))
+        try JSONDecoder().decode(T.self, from: try await call(path, method: "POST", body: data, ctype: ctype, headers: headers))
     }
 
-    /// Поток событий (SSE). Каждая строка «data: …» — одно событие.
+    /// Поток событий. Каждое событие — JSON, как строка «data: …» в SSE.
     func events(window: String) -> AsyncThrowingStream<RunEvent, Error> {
+        if let relay {
+            let src = relay.events(path: "/api/events?w=" + window)
+            return AsyncThrowingStream { cont in
+                let task = Task {
+                    do {
+                        for try await line in src {
+                            if let ev = try? JSONDecoder().decode(RunEvent.self, from: Data(line.utf8)) { cont.yield(ev) }
+                        }
+                        cont.finish()
+                    } catch {
+                        cont.finish(throwing: error)
+                    }
+                }
+                cont.onTermination = { _ in task.cancel() }
+            }
+        }
         var r = request("/api/events?w=" + window)
         r.timeoutInterval = 90
         let req = r
@@ -189,11 +210,11 @@ final class API {
         }
     }
 
-    /// Файл на комп кусками по 4 МБ, как веб-пульт. Возвращает путь на компе.
+    /// Файл на комп кусками (напрямую 4 МБ, через ретранслятор 480 КБ — предел кадра 1 МиБ). Возвращает путь на компе.
     func upload(_ data: Data, name: String) async throws -> String {
         struct Up: Decodable { var path: String? }
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(24)
-        let chunk = 4 * 1024 * 1024
+        let chunk = relay == nil ? 4 * 1024 * 1024 : 480 * 1024
         var off = 0
         var path = ""
         repeat {
