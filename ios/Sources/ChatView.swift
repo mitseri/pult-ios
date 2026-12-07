@@ -13,6 +13,7 @@ struct ChatView: View {
     @State private var sending = false
     @State private var error: String?
     @State private var recorder = VoiceRecorder()
+    @State private var vybor: VyborRef?
 
     private var chat: ChatItem? { store.chats.first { $0.id == chatID } }
     private var status: Store.Status { chat.map { store.status($0) } ?? .free }
@@ -22,7 +23,7 @@ struct ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(feed) { m in MessageView(m: m) { pick in Task { await send(pick) } } }
+                        ForEach(feed) { m in MessageView(m: m, onPick: { pick in Task { await send(pick) } }, onVybor: { vybor = $0 }) }
                         if status == .working {
                             HStack(spacing: 7) {
                                 Circle().fill(Color.pMint).frame(width: 8, height: 8)
@@ -53,7 +54,11 @@ struct ChatView: View {
                 }
             }
         }
-        .task { await load() }
+        .task {
+            await load()
+            if store.demo, CommandLine.arguments.contains("-vybor") { vybor = VyborRef(id: "reviews", title: "") }
+        }
+        .sheet(item: $vybor) { v in VyborView(id: v.id) { msg in Task { await send(msg) } } }
         .onChange(of: store.feedTick) { _, _ in Task { await load() } }
         .onChange(of: photos) { _, items in Task { await attach(items) } }
     }
@@ -182,6 +187,7 @@ struct ChatView: View {
 struct MessageView: View {
     let m: FeedItem
     let onPick: (String) -> Void
+    let onVybor: (VyborRef) -> Void
 
     var body: some View {
         if m.who == "tool" {
@@ -190,8 +196,10 @@ struct MessageView: View {
                 .font(.caption.monospaced()).foregroundStyle(Color.pDim).lineLimit(1)
                 .padding(.horizontal, 14)
         } else {
-            let parsed = Choices.parse(m.text ?? "")
+            let vy = VyborRef.parse(m.text ?? "")
+            let parsed = Choices.parse(vy.text)
             VStack(alignment: m.who == "me" ? .trailing : .leading, spacing: 8) {
+                if !parsed.text.isEmpty {
                 Text(markdown(parsed.text))
                     .textSelection(.enabled)
                     .foregroundStyle(m.who == "me" ? Color.pMeText : Color.pText)
@@ -199,6 +207,26 @@ struct MessageView: View {
                     .background(m.who == "me" ? Color.pMe : Color.pPanel)
                     .clipShape(RoundedRectangle(cornerRadius: 18))
                     .overlay(RoundedRectangle(cornerRadius: 18).stroke(m.who == "me" ? Color.clear : Color.pLine))
+                }
+                if let v = vy.ref {
+                    Button { onVybor(v) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "list.bullet.rectangle").font(.title3)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(v.title).font(.subheadline.weight(.bold))
+                                Text("ОТКРЫТЬ ВЫБОР").font(.caption2.weight(.bold).monospaced()).foregroundStyle(Color.pDim)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Color.pDim)
+                        }
+                        .foregroundStyle(Color.pText)
+                        .padding(.horizontal, 14).padding(.vertical, 11)
+                        .frame(maxWidth: 320)
+                        .background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.pText, lineWidth: 1.5))
+                    }
+                    .buttonStyle(.plain)
+                }
                 if let c = parsed.choices {
                     VStack(alignment: .leading, spacing: 6) {
                         if !c.q.isEmpty { Text(c.q).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pFog) }

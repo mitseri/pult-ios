@@ -139,6 +139,23 @@ final class API {
         try await run(request(path))
     }
 
+    /// Ответ как словарь (страницы выбора — свободный JSON).
+    func json(_ path: String) async throws -> [String: Any] {
+        let d = try await data(path)
+        guard let o = try JSONSerialization.jsonObject(with: d) as? [String: Any] else { throw APIError(message: "Странный ответ") }
+        return o
+    }
+
+    func data(_ path: String) async throws -> Data {
+        let (d, resp) = try await URLSession.shared.data(for: request(path))
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if !(200..<300).contains(code) {
+            let msg = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["error"] as? String
+            throw APIError(message: msg ?? "Ошибка \(code)")
+        }
+        return d
+    }
+
     func post<T: Decodable>(_ path: String, _ body: [String: Any]) async throws -> T {
         let data = try JSONSerialization.data(withJSONObject: body)
         return try await run(request(path, method: "POST", body: data, ctype: "application/json"))

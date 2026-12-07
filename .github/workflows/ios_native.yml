@@ -42,6 +42,8 @@ jobs:
           shot 4_tiles_dark -demo -tiles -dark
           shot 5_chat_light -demo -tiles -chat
           shot 6_chat_dark -demo -panel -dark -chat
+          shot 7_vybor_light -demo -tiles -chat -vybor
+          shot 8_vybor_dark -demo -tiles -dark -chat -vybor
       - uses: actions/upload-artifact@v4
         with:
           name: shots

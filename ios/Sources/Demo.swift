@@ -23,7 +23,32 @@ enum Demo {
         FeedItem(k: "3", who: "claude", at: now - 300, text: "Готово: **страница услуг** с тремя блоками и ценами. Проверил на телефоне — всё ровно.\n\n```choices\n{\"q\": \"Что дальше?\", \"options\": [\"Добавить отзывы\", \"Выложить на сайт\"]}\n```"),
         FeedItem(k: "4", who: "me", at: now - 60, text: "Добавить отзывы"),
         FeedItem(k: "5", who: "tool", at: now - 40, items: ["Ищу отзывы в папке", "Правлю reviews.html"], count: 2),
+        FeedItem(k: "6", who: "claude", at: now - 20, text: "Собрал три варианта блока отзывов, выбери на странице.
+
+```vybor
+{\"id\": \"reviews\", \"title\": \"Блок отзывов\"}
+```"),
     ]
+
+    static let vybor: VyPage = {
+        typealias O = VyPage.Opt
+        var p = VyPage()
+        p.title = "Блок отзывов"
+        p.intro = "Как показать отзывы на странице услуг?"
+        p.questions = [
+            .init(id: "q1", q: "Вид блока", multi: false, options: [
+                O(id: "a", t: "Карусель", d: "Одна карточка за раз, листается пальцем.", img: false),
+                O(id: "b", t: "Сетка 2×2", d: "Четыре отзыва сразу, без движения.", img: false),
+                O(id: "c", t: "Цитата дня", d: "Один крупный отзыв, меняется при заходе.", img: false),
+            ]),
+            .init(id: "q2", q: "Что показать рядом", multi: true, options: [
+                O(id: "a", t: "Фото клиента", d: "", img: false),
+                O(id: "b", t: "Оценку звёздами", d: "", img: false),
+                O(id: "c", t: "Дату", d: "", img: false),
+            ]),
+        ]
+        return p
+    }()
 
     static let projects: [Project] = [
         Project(cwd: "C:/work/sites", name: "Сайты"),
