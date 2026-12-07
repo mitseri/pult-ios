@@ -37,7 +37,11 @@ struct ChatListView: View {
                 NewChatView { id in showNew = false; path.append(id) }
             }
         }
+        .onChange(of: PushHub.shared.openChat) { _, id in
+            if let id { path = [id]; PushHub.shared.openChat = nil }
+        }
         .task {
+            if let id = PushHub.shared.openChat { path = [id]; PushHub.shared.openChat = nil }
             store.start(); await store.loadChats()
             let a = CommandLine.arguments
             if store.demo, a.contains("-panel") { layout = "panel" }

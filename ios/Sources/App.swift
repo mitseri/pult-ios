@@ -30,6 +30,7 @@ extension Color {
 
 @main
 struct PultApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store = Store()
     @Environment(\.scenePhase) private var phase
     @AppStorage("theme") private var theme = "system"   // system / light / dark
@@ -47,6 +48,7 @@ struct PultApp: App {
             .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
             .tint(.pBlue)
             .onAppear { let a = CommandLine.arguments; if a.contains("-demo") { theme = a.contains("-dark") ? "dark" : "light" } }
+            .onChange(of: PushHub.shared.token) { _, t in if let t { Task { await store.sendPushToken(t) } } }
             .onChange(of: phase) { _, p in
                 if p == .active { store.start(); Task { await store.loadChats() } } else if p == .background { store.stopStream() }
             }

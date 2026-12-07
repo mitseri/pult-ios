@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 
 /// Всё состояние приложения: вход, список чатов, живые состояния из потока событий.
 @MainActor @Observable
@@ -87,10 +88,28 @@ final class Store {
         chats = []
     }
 
+    // MARK: push-уведомления (только через ретранслятор: их шлёт link.py на ПК)
+
+    private func askPush() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { ok, _ in
+            guard ok else { return }
+            Task { @MainActor in UIApplication.shared.registerForRemoteNotifications() }
+        }
+    }
+
+    private var sentToken: String?
+
+    func sendPushToken(_ tok: String) async {
+        guard api.relay != nil, sentToken != tok else { return }
+        struct R: Decodable { let ok: Bool }
+        if let r: R = try? await api.post("/link/push", ["tok": tok, "on": true]), r.ok { sentToken = tok }
+    }
+
     // MARK: живая связь
 
     func start() {
         guard paired, stream == nil, !demo else { return }
+        if api.relay != nil { askPush() }
         stream = Task { [weak self] in
             var delay: UInt64 = 1
             while !Task.isCancelled {

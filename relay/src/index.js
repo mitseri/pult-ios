@@ -8,6 +8,21 @@ const MAX_FRAME = 1024 * 1024;       // предел кадра Cloudflare — 1
 const PHONE_RATE = 120;              // кадров в минуту с одного телефона
 const CODE_TTL = 10 * 60 * 1000;     // код входа живёт 10 минут
 const CODE_MAX = 4096;
+const PUSH_RATE = 200;               // уведомлений в час с одного ПК
+
+let jwtCache = { t: 0, v: "" };
+async function apnsJwt(env) {
+  const now = Math.floor(Date.now() / 1000);
+  if (jwtCache.v && now - jwtCache.t < 2400) return jwtCache.v;
+  const b64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const enc = (o) => b64u(new TextEncoder().encode(JSON.stringify(o)));
+  const der = Uint8Array.from(atob(env.APNS_P8.replace(/-----[^-]+-----|\s/g, "")), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const head = enc({ alg: "ES256", kid: env.APNS_KEY_ID }) + "." + enc({ iss: env.APNS_TEAM, iat: now });
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(head));
+  jwtCache = { t: now, v: head + "." + b64u(sig) };
+  return jwtCache.v;
+}
 
 async function sha256(s) {
   const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
@@ -88,6 +103,35 @@ export class Room extends DurableObject {
     return new Response(saved.d, { headers: { "Cache-Control": "no-store" } });
   }
 
+  // Push на телефоны (APNs). Шлёт только ПК своей комнаты, не чаще PUSH_RATE в час.
+  async push(ws, o) {
+    const env = this.env;
+    if (!env.APNS_P8 || !env.APNS_KEY_ID || !env.APNS_TEAM) return ws.send(JSON.stringify({ t: "pushr", err: "apns not configured" }));
+    const hour = Math.floor(Date.now() / 3600000);
+    if (this.pushHour !== hour) { this.pushHour = hour; this.pushN = 0; }
+    if (++this.pushN > PUSH_RATE) return;
+    const toks = (Array.isArray(o.tok) ? o.tok : []).filter((t) => typeof t === "string" && /^[0-9a-f]{32,200}$/.test(t)).slice(0, MAX_PHONES);
+    const title = String(o.title || "Пульт").slice(0, 100);
+    const body = String(o.body || "").slice(0, 200);
+    const chat = String(o.chat || "").slice(0, 100);
+    const payload = JSON.stringify({ aps: { alert: { title, body }, sound: "default", "thread-id": chat || "pult" }, chat });
+    const jwt = await apnsJwt(env);
+    const gone = [], err = [];
+    await Promise.all(toks.map(async (tok) => {
+      const r = await fetch("https://api.push.apple.com/3/device/" + tok, {
+        method: "POST",
+        headers: { authorization: "bearer " + jwt, "apns-topic": env.APNS_TOPIC || "ua.pultclaude.app",
+                   "apns-push-type": "alert", "apns-priority": "10", "content-type": "application/json" },
+        body: payload,
+      });
+      if (r.status === 200) return;
+      const reason = ((await r.json().catch(() => ({}))).reason) || String(r.status);
+      if (r.status === 410 || reason === "BadDeviceToken" || reason === "Unregistered") gone.push(tok);
+      else err.push(reason);
+    }));
+    ws.send(JSON.stringify({ t: "pushr", gone, err: err.join(",") }));
+  }
+
   async alarm() {
     await this.ctx.storage.deleteAll();
   }
@@ -119,6 +163,7 @@ export class Room extends DurableObject {
     if (msg === "ping") return ws.send("pong");
     let o;
     try { o = JSON.parse(msg); } catch { return; }
+    if (o.t === "push") return this.push(ws, o).catch((e) => ws.send(JSON.stringify({ t: "pushr", err: "relay: " + e })));
     if (o.t === "kick" && o.sid) {
       for (const w of this.ctx.getWebSockets("ph:" + o.sid)) w.close(4003, "kicked");
       return;

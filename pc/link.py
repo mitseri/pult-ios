@@ -214,6 +214,24 @@ class Phone:
         rid, m, p = msg.get("id"), str(msg.get("m", "")), str(msg.get("p", ""))
         if m == "EVENTS":
             return self.events(rid, p)
+        if m == "POST" and p == "/link/push":            # телефон сообщает свой токен APNs
+            b = msg.get("b")
+            if b is None and "raw" in msg:
+                try:
+                    b = json.loads(base64.b64decode(msg["raw"]))
+                except ValueError:
+                    b = None
+            b = b if isinstance(b, dict) else {}
+            tok = str(b.get("tok", ""))
+            ok = 32 <= len(tok) <= 200 and all(c in "0123456789abcdef" for c in tok)
+            if ok:
+                st = load()
+                for d in st["devices"]:
+                    if d["pk"] == self.pk:
+                        d["push"] = tok if b.get("on", True) else None
+                save(st)
+                log(f"[{self.sid}] push-токен {'сохранён' if b.get('on', True) else 'выключен'}")
+            return await self.send({"id": rid, "s": 200 if ok else 400, "j": json.dumps({"ok": ok})})
         if not allowed(m, p):
             return await self.send({"id": rid, "s": 403, "j": json.dumps({"error": "закрыто"})})
         body, ctype = None, None
@@ -282,7 +300,65 @@ class Link:
         if self.ws:
             await self.ws.send(json.dumps({"t": "kick", "sid": sid}))
 
+    # ---------- push: чат закончил работу -> уведомление на телефоны ----------
+    def watch_runs(self, loop):
+        """Следит за событиями пульта; working -> idle/error/waiting_user = уведомление."""
+        prev, last = {}, {}
+        while True:
+            try:
+                r = core_req("GET", "/api/events?w=link-push", stream=True)
+                for line in r:
+                    if not line.startswith(b"data: "):
+                        continue
+                    try:
+                        ev = json.loads(line[6:])
+                    except ValueError:
+                        continue
+                    if ev.get("type") != "run" or not ev.get("sid"):
+                        continue
+                    sid, state = ev["sid"], ev.get("state") or "idle"
+                    was = prev.get(sid)
+                    prev[sid] = state
+                    if was not in ("working", "queued") or state not in ("idle", "error", "waiting_user"):
+                        continue
+                    if time.time() - last.get(sid, 0) < 30:
+                        continue
+                    last[sid] = time.time()
+                    asyncio.run_coroutine_threadsafe(self.notify(sid, state, ev.get("note") or ""), loop)
+            except Exception as e:
+                log("события пульта:", type(e).__name__, e)
+            time.sleep(5)
+
+    async def notify(self, sid, state, note):
+        toks = [d["push"] for d in load()["devices"] if d.get("push")]
+        if not toks or not self.ws:
+            return
+        chat = None
+        try:
+            r = await asyncio.to_thread(core_req, "GET", "/api/chats")
+            items = json.loads(await asyncio.to_thread(r.read)).get("items") or []
+            chat = next((c for c in items if c.get("last_sid") == sid), None)
+        except Exception:
+            pass
+        title = ((chat or {}).get("title") or "Чат")[:80]
+        body = {"idle": "Готово — ответ ждёт тебя", "error": "Ошибка: " + note[:120] if note else "Ошибка",
+                "waiting_user": "Ждёт твоего решения"}[state]
+        await self.ws.send(json.dumps({"t": "push", "tok": toks, "title": title, "body": body,
+                                       "chat": (chat or {}).get("id", "")}, ensure_ascii=False))
+
+    def push_result(self, o):
+        if o.get("gone"):
+            st = load()
+            for d in st["devices"]:
+                if d.get("push") in o["gone"]:
+                    d["push"] = None
+            save(st)
+            log("push: убраны устаревшие токены", len(o["gone"]))
+        if o.get("err"):
+            log("push: ошибка", o["err"])
+
     async def run(self):
+        threading.Thread(target=self.watch_runs, args=(asyncio.get_running_loop(),), daemon=True).start()
         url = f"{self.st['relay']}/v1/pc/{self.st['room']}"
         delay = 1
         while True:
@@ -314,6 +390,8 @@ class Link:
             ph = self.phones.pop(sid, None)
             if ph:
                 ph.close()
+        elif t == "pushr":
+            self.push_result(o)
         elif t == "m" and sid in self.phones:
             await self.phones[sid].on_frame(o["d"])
 
