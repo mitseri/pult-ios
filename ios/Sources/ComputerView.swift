@@ -375,7 +375,7 @@ private struct FilesPane: View {
 
     private func open(_ path: String) async {
         if store.demo {
-            dir = "C:\Users\demo\Downloads"; up = ""; title = "Загрузки"
+            dir = #"C:\Users\demo\Downloads"#; up = ""; title = "Загрузки"
             items = Demo.files.map { FItem(name: $0.0, path: $0.0, dir: $0.1, mb: $0.2) }
             return
         }
