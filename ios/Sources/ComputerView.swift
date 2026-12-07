@@ -224,7 +224,8 @@ private struct ScreenPane: View {
         while !Task.isCancelled {
             do {
                 let d = try await store.api.data("/api/screen?m=\(monitor)&w=1400&q=\(control ? 60 : 50)")
-                if let img = UIImage(data: d) { image = img; error = nil }
+                let img = await Task.detached(priority: .userInitiated) { UIImage(data: d)?.preparingForDisplay() }.value
+                if let img { image = img; error = nil }
             } catch {
                 self.error = (error as? APIError)?.message ?? "Экран не пришёл"
             }

@@ -49,7 +49,7 @@ struct ChatListView: View {
                     RulesView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showRules = false } } }
                 }
             }
-            .sheet(isPresented: $showPC) { ComputerView() }
+            .sheet(isPresented: $showPC) { ComputerView().preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil) }
             .confirmationDialog("Отвязать этот телефон?", isPresented: $askUnpair, titleVisibility: .visible) {
                 Button("Отвязать", role: .destructive) { store.logout() }
             } message: { Text("Чтобы вернуться, нужно будет снова отсканировать QR на компьютере.") }
