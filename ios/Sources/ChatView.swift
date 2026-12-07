@@ -25,7 +25,7 @@ struct ChatView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(feed) { m in MessageView(m: m, onPick: { pick in Task { await send(pick) } }, onVybor: { vybor = $0 }) }
                         if status == .working {
                             HStack(spacing: 7) {
@@ -36,7 +36,7 @@ struct ChatView: View {
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 8)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: feed.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
@@ -221,7 +221,7 @@ struct MessageView: View {
                 Text(markdown(parsed.text))
                     .textSelection(.enabled)
                     .foregroundStyle(m.who == "me" ? Color.pMeText : Color.pText)
-                    .padding(.horizontal, 13).padding(.vertical, 10)
+                    .padding(.horizontal, 12).padding(.vertical, 7)
                     .background(m.who == "me" ? Color.pMe : Color.pPanel.opacity(0.82))
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(m.who == "me" ? Color.clear : Color.white.opacity(0.12)))
@@ -238,7 +238,7 @@ struct MessageView: View {
                             Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Color.pDim)
                         }
                         .foregroundStyle(Color.pText)
-                        .padding(.horizontal, 14).padding(.vertical, 11)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
                         .frame(maxWidth: 320)
                         .pGlass(16, tint: .pBlue, interactive: true)
                     }

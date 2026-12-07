@@ -11,7 +11,7 @@ struct ChatListView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
                     if let e = store.lastError {
                         Text(e).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal, 16)
                     }
@@ -23,6 +23,7 @@ struct ChatListView: View {
             .background { GlassBackdrop() }
             .refreshable { await store.loadChats() }
             .navigationTitle("Чаты")
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { id in ChatView(chatID: id) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -75,12 +76,12 @@ struct ChatListView: View {
     }
 
     private var tiles: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
             ForEach(store.chats) { c in
                 NavigationLink(value: c.id) { ChatTile(chat: c) }.buttonStyle(GlassPress()).pScroll3D()
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 10)
     }
 
     private var panel: some View {
@@ -101,22 +102,23 @@ struct Summary: View {
 
     var body: some View {
         let st = store.chats.map { store.status($0) }
-        HStack(spacing: 8) {
+        HStack(spacing: 14) {
             cell(st.filter { $0 == .working || $0 == .queued }.count, "работает", .pMint)
             cell(st.filter { $0 == .waiting }.count, "ждёт", .pAmber)
             cell(st.filter { $0 == .error }.count, "ошибка", .pCoral)
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 14).padding(.vertical, 7)
+        .pGlassCapsule()
+        .padding(.horizontal, 10)
     }
 
     private func cell(_ n: Int, _ t: String, _ c: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("\(n)").font(.title2.weight(.bold).monospacedDigit()).foregroundStyle(n > 0 ? c : Color.pText)
-            Text(t).font(.caption.monospaced()).foregroundStyle(Color.pDim)
+        HStack(spacing: 5) {
+            Circle().fill(n > 0 ? c : Color.pDim.opacity(0.4)).frame(width: 7, height: 7)
+            Text("\(n)").font(.subheadline.weight(.bold).monospacedDigit()).foregroundStyle(n > 0 ? c : Color.pText)
+            Text(t).font(.caption).foregroundStyle(Color.pDim)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .pGlass(14, tint: n > 0 ? c : nil)
     }
 }
 
@@ -167,25 +169,24 @@ struct ChatTile: View {
 
     var body: some View {
         let st = store.status(chat)
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(ago(chat.last_at)).font(.caption2).foregroundStyle(Color.pDim)
-                Spacer()
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                Text(chat.project ?? "").font(.caption2).foregroundStyle(Color.pDim).lineLimit(1)
+                Spacer(minLength: 2)
+                Text(ago(chat.last_at)).font(.caption2.monospacedDigit()).foregroundStyle(Color.pDim)
                 if (chat.pin ?? 0) > 0 { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.pDim) }
                 if store.unread(chat) { Circle().fill(Color.pBlue).frame(width: 8, height: 8) }
             }
-            Text(chat.title ?? "Без названия").font(.subheadline.weight(.bold)).foregroundStyle(Color.pText).lineLimit(2)
+            Text(chat.title ?? "Без названия").font(.subheadline.weight(.bold)).foregroundStyle(Color.pText).lineLimit(1)
             StatusBadge(status: st)
             if let t = chat.last_text, !t.isEmpty {
-                Text((chat.last_who == "me" ? "Ты: " : "") + t).font(.caption).foregroundStyle(Color.pFog).lineLimit(4)
+                Text((chat.last_who == "me" ? "Ты: " : "") + t).font(.caption).foregroundStyle(Color.pFog).lineLimit(2)
             }
-            Spacer(minLength: 0)
-            Text(chat.project ?? "").font(.caption2).foregroundStyle(Color.pDim).lineLimit(1)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 160, alignment: .topLeading)
-        .pGlass(22, tint: st == .free || st == .queued ? nil : st.color)
-        .contentShape(RoundedRectangle(cornerRadius: 22))
+        .padding(10)
+        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+        .pGlass(18, tint: st == .free || st == .queued ? nil : st.color)
+        .contentShape(RoundedRectangle(cornerRadius: 18))
     }
 }
 
@@ -213,11 +214,11 @@ struct ChatRow: View {
                     Text((chat.project ?? "").uppercased()).font(.caption2.monospaced()).foregroundStyle(Color.pDim).lineLimit(1)
                 }
                 if let t = chat.last_text, !t.isEmpty {
-                    Text((chat.last_who == "me" ? "Ты: " : "") + t).font(.subheadline).foregroundStyle(Color.pFog).lineLimit(2)
+                    Text((chat.last_who == "me" ? "Ты: " : "") + t).font(.subheadline).foregroundStyle(Color.pFog).lineLimit(1)
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 11)
+        .padding(.horizontal, 14).padding(.vertical, 8)
         .contentShape(Rectangle())
     }
 }
