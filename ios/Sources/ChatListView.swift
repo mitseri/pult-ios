@@ -8,6 +8,7 @@ struct ChatListView: View {
     @State private var showRules = false
     @State private var showPC = false
     @State private var askUnpair = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var path: [String] = []
 
     var body: some View {
@@ -63,6 +64,7 @@ struct ChatListView: View {
             if let id = PushHub.shared.openChat { path = [id]; PushHub.shared.openChat = nil }
             store.start(); await store.loadChats()
             let a = CommandLine.arguments
+            if store.demo { theme = a.contains("-dark") ? "dark" : "light" }
             if store.demo, a.contains("-panel") { layout = "panel" }
             if store.demo, a.contains("-tiles") { layout = "tiles" }
             if store.demo, a.contains("-chat"), let c = store.chats.first { path = [c.id] }
@@ -90,7 +92,7 @@ struct ChatListView: View {
     }
 
     private var tiles: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
             ForEach(store.chats) { c in
                 NavigationLink(value: c.id) { ChatTile(chat: c) }.buttonStyle(GlassPress()).pScroll3D()
             }

@@ -137,7 +137,9 @@ private struct ScreenPane: View {
                             .disabled(text.isEmpty)
                     }
                     HStack(spacing: 8) {
-                        key("Enter", 13); key("Esc", 27); key("⌫", 8)
+                        key("Enter", 13); key("Esc", 27)
+                        Button { Task { await post("/api/screen/key", ["vk": 8]) } } label: { Image(systemName: "delete.left") }
+                            .buttonStyle(KeyStyle()).accessibilityLabel("Стереть")
                         Button { rightNext.toggle() } label: { Text("ПКМ").foregroundStyle(rightNext ? Color.pMint : Color.pText) }.buttonStyle(KeyStyle())
                             .accessibilityLabel(rightNext ? "Правый клик включён" : "Следующий клик — правый")
                         Button { Task { await wheel(-3) } } label: { Image(systemName: "chevron.up") }.buttonStyle(KeyStyle()).accessibilityLabel("Прокрутить вверх")
@@ -437,7 +439,8 @@ private struct PowerPane: View {
     @State private var done: String?
     @State private var error: String?
 
-    private let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var cols: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2) }
 
     var body: some View {
         ScrollView {
@@ -515,6 +518,7 @@ private struct PowerPane: View {
 
 struct ChatAccessView: View {
     @Environment(Store.self) private var store
+    @AppStorage("theme") private var theme = "system"
     @Environment(\.dismiss) private var dismiss
     let chatID: String
     @State private var full = false
@@ -543,7 +547,9 @@ struct ChatAccessView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
             .task { await load() }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
+        .presentationBackground(Color.pBg)
+        .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
     }
 
     private func toggle(_ icon: String, _ t: String, _ d: String, _ v: Binding<Bool>, _ key: String) -> some View {

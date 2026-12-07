@@ -45,7 +45,7 @@ struct ChatView: View {
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal).padding(.top, 6)
             }
-            inputBar
+            inputBar.dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .background { GlassBackdrop(animated: false) }
         .navigationTitle(chat?.title ?? "Чат")

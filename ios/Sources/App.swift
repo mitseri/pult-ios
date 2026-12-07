@@ -41,7 +41,7 @@ struct PultApp: App {
             Group {
                 if store.paired {
                     // подписка обязательна; пока товар не заведён в App Store — пускаем
-                    if (store.demo && !CommandLine.arguments.contains("-paywall")) || subs.active || (subs.checked && subs.product == nil) {
+                    if !CommandLine.arguments.contains("-paywall") && (store.demo || subs.active || (subs.checked && subs.product == nil)) {
                         ChatListView()
                     } else if subs.checked {
                         PaywallView()
