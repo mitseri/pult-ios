@@ -20,7 +20,7 @@ struct ChatListView: View {
                 }
                 .padding(.bottom, 20)
             }
-            .background(Color.pBg)
+            .background { GlassBackdrop() }
             .refreshable { await store.loadChats() }
             .navigationTitle("Чаты")
             .navigationDestination(for: String.self) { id in ChatView(chatID: id) }
@@ -77,7 +77,7 @@ struct ChatListView: View {
     private var tiles: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             ForEach(store.chats) { c in
-                NavigationLink(value: c.id) { ChatTile(chat: c) }.buttonStyle(.plain)
+                NavigationLink(value: c.id) { ChatTile(chat: c) }.buttonStyle(GlassPress()).pScroll3D()
             }
         }
         .padding(.horizontal, 14)
@@ -86,7 +86,7 @@ struct ChatListView: View {
     private var panel: some View {
         LazyVStack(spacing: 0) {
             ForEach(store.chats) { c in
-                NavigationLink(value: c.id) { ChatRow(chat: c) }.buttonStyle(.plain)
+                NavigationLink(value: c.id) { ChatRow(chat: c) }.buttonStyle(GlassPress())
                 Rectangle().fill(Color.pLine).frame(height: 1)
             }
         }
@@ -116,9 +116,7 @@ struct Summary: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
-        .background(Color.pPanel)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pLine))
+        .pGlass(14, tint: n > 0 ? c : nil)
     }
 }
 
@@ -186,9 +184,8 @@ struct ChatTile: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, minHeight: 160, alignment: .topLeading)
-        .background(st.tile)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(st == .free || st == .queued ? Color.pLine : .clear))
+        .pGlass(22, tint: st == .free || st == .queued ? nil : st.color)
+        .contentShape(RoundedRectangle(cornerRadius: 22))
     }
 }
 

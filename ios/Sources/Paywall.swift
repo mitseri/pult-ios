@@ -66,24 +66,23 @@ struct PaywallView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                GlassHero().frame(maxWidth: .infinity).padding(.top, 24)
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Пульт").font(.largeTitle.bold()).foregroundStyle(Color.pText)
                     Text("Все чаты Claude Code с компьютера — в телефоне.")
                         .font(.body).foregroundStyle(Color.pFog)
                 }
-                .padding(.top, 40)
 
                 VStack(spacing: 0) {
                     row("square.grid.2x2", "Все чаты плитками", "Видно, кто работает, кто ждёт, где ошибка")
-                    Divider().overlay(Color.pLine)
+                    Divider().opacity(0.5)
                     row("bell.badge", "«Задача готова»", "Уведомление, когда Claude закончил")
-                    Divider().overlay(Color.pLine)
+                    Divider().opacity(0.5)
                     row("slash.circle", "Режимы одним касанием", "Аналитик, варианты с картинками, совет")
-                    Divider().overlay(Color.pLine)
+                    Divider().opacity(0.5)
                     row("photo.on.rectangle", "Фото и голос", "Прямо в чат на компьютере")
                 }
-                .background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.pLine))
+                .pGlass(22)
 
                 VStack(spacing: 10) {
                     Button { Task { await subs.buy() } } label: {
@@ -94,7 +93,7 @@ struct PaywallView: View {
                         .font(.headline).frame(maxWidth: .infinity).frame(height: 52)
                         .foregroundStyle(Color.pBg).background(Color.pText).clipShape(RoundedRectangle(cornerRadius: 14))
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(GlassPress())
                     .disabled(subs.busy)
 
                     Text(subs.trialAvailable
@@ -114,7 +113,7 @@ struct PaywallView: View {
             }
             .padding(.horizontal, 20).padding(.bottom, 30)
         }
-        .background(Color.pBg)
+        .background { GlassBackdrop() }
     }
 
     private func row(_ icon: String, _ title: String, _ sub: String) -> some View {

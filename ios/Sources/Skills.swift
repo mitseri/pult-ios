@@ -51,12 +51,13 @@ struct SkillPicker: View {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             onPick(s); dismiss()
                         } label: { SkillCard(s: s) }
-                        .buttonStyle(PressStyle())
+                        .buttonStyle(GlassPress())
+                        .pScroll3D()
                     }
                 }
                 .padding(14)
             }
-            .background(Color.pBg)
+            .background { GlassBackdrop() }
             .navigationTitle("Режим")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
@@ -79,8 +80,7 @@ private struct SkillCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.pLine))
+        .pGlass(18, tint: s.tint)
     }
 }
 
@@ -105,6 +105,6 @@ struct SkillChip: View {
         }
         .foregroundStyle(s.tint)
         .padding(.horizontal, 10).padding(.vertical, 5)
-        .background(s.tint.opacity(0.12)).clipShape(Capsule())
+        .pGlassCapsule(tint: s.tint)
     }
 }

@@ -82,7 +82,7 @@ struct RulesView: View {
             if let error { Text(error).font(.footnote).foregroundStyle(Color.pCoral) }
         }
         .scrollContentBackground(.hidden)
-        .background(Color.pBg)
+        .background { GlassBackdrop() }
         .navigationTitle("Правила")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { edit = Rule.blank } label: { Image(systemName: "plus") } } }
         .sheet(item: $edit) { r in RuleEditor(rule: r) { await load() } }

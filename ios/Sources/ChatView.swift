@@ -46,7 +46,7 @@ struct ChatView: View {
             }
             inputBar
         }
-        .background(Color.pBg)
+        .background { GlassBackdrop(animated: false) }
         .navigationTitle(chat?.title ?? "Чат")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -101,8 +101,7 @@ struct ChatView: View {
                     .lineLimit(1...6)
                     .padding(.horizontal, 12).padding(.vertical, 9)
                     .foregroundStyle(Color.pText)
-                    .background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 20))
-                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.pLine))
+                    .pGlass(20)
                 if status == .working && text.isEmpty {
                     Button { Task { await stop() } } label: {
                         Image(systemName: "stop.circle.fill").font(.title).foregroundStyle(Color.pCoral)
@@ -122,8 +121,7 @@ struct ChatView: View {
             .padding(.horizontal, 10)
         }
         .padding(.vertical, 8)
-        .background(Color.pBg)
-        .overlay(alignment: .top) { Rectangle().fill(Color.pLine).frame(height: 1) }
+        .background(.bar)
     }
 
     // MARK: действия
@@ -224,9 +222,9 @@ struct MessageView: View {
                     .textSelection(.enabled)
                     .foregroundStyle(m.who == "me" ? Color.pMeText : Color.pText)
                     .padding(.horizontal, 13).padding(.vertical, 10)
-                    .background(m.who == "me" ? Color.pMe : Color.pPanel)
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
-                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(m.who == "me" ? Color.clear : Color.pLine))
+                    .background(m.who == "me" ? Color.pMe : Color.pPanel.opacity(0.82))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(m.who == "me" ? Color.clear : Color.white.opacity(0.12)))
                 }
                 if let v = vy.ref {
                     Button { onVybor(v) } label: {
@@ -242,10 +240,9 @@ struct MessageView: View {
                         .foregroundStyle(Color.pText)
                         .padding(.horizontal, 14).padding(.vertical, 11)
                         .frame(maxWidth: 320)
-                        .background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.pText, lineWidth: 1.5))
+                        .pGlass(16, tint: .pBlue, interactive: true)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPress())
                 }
                 if let c = parsed.choices {
                     VStack(alignment: .leading, spacing: 6) {
@@ -254,8 +251,7 @@ struct MessageView: View {
                             Button { onPick(o) } label: {
                                 Text(o).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
                                     .padding(.horizontal, 14).padding(.vertical, 8)
-                                    .background(Color.pPanel).clipShape(Capsule())
-                                    .overlay(Capsule().stroke(Color.pLine))
+                                    .pGlassCapsule(interactive: true)
                             }
                         }
                     }
