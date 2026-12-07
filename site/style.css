@@ -130,3 +130,23 @@ footer a:hover{color:var(--text)}
 
 .perks{list-style:none;display:grid;gap:10px;margin-top:22px;font-size:18px;color:var(--fog)}.perks b{color:#fff;font-weight:600}
 #price.section{padding:20px 0 60px}
+
+.burger{width:40px;height:40px;border-radius:50%;border:1px solid var(--edge);background:var(--glass2);display:grid;place-content:center;gap:6px;cursor:pointer;margin-left:6px}
+.burger i{display:block;width:16px;height:1.6px;background:var(--text);border-radius:2px;transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+.menu-open .burger i:first-child{transform:translateY(3.8px) rotate(45deg)}.menu-open .burger i:last-child{transform:translateY(-3.8px) rotate(-45deg)}
+.menu{position:fixed;inset:0;z-index:9;background:rgba(4,6,8,.5);opacity:0;pointer-events:none;transition:opacity .35s}
+.menu-open .menu{opacity:1;pointer-events:auto}
+.menu-panel{position:absolute;top:84px;right:max(14px,calc(50% - 566px));width:min(340px,calc(100% - 28px));padding:10px;display:grid;gap:2px;
+  background:rgba(14,19,23,.82);transform:translateY(-14px) scale(.97);transform-origin:top right;transition:transform .4s cubic-bezier(.2,.8,.2,1)}
+.menu-open .menu-panel{transform:none}
+.menu-panel a{display:block;padding:12px 16px;border-radius:16px;font-weight:600;transition:background .2s}
+.menu-panel a small{display:block;font-weight:400;font-size:14px;color:var(--fog)}
+.menu-panel a:hover,.menu-panel a.on{background:var(--glass2)}
+.fgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-top:26px}
+.fgrid>div{padding:20px 22px;border-radius:20px;background:var(--glass2);border:1px solid var(--edge)}
+.fgrid h3{margin:0 0 6px}.fgrid p{color:var(--fog);margin:0 0 10px}
+.gsteps{list-style:none;counter-reset:g;display:grid;gap:14px;margin-top:26px}
+.gsteps li{counter-increment:g;padding:20px 22px 20px 74px;position:relative;border-radius:20px;background:var(--glass2);border:1px solid var(--edge)}
+.gsteps li:before{content:counter(g);position:absolute;left:22px;top:20px;width:36px;height:36px;border-radius:50%;display:grid;place-content:center;font-weight:700;background:var(--text);color:#0b0d10}
+.gsteps h3{margin:0 0 4px}.gsteps p{color:var(--fog);margin:0}
+@media (max-width:700px){.fgrid{grid-template-columns:1fr}.doc{padding:26px 20px}}
