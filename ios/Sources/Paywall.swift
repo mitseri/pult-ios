@@ -1,0 +1,132 @@
+import StoreKit
+import SwiftUI
+
+/// Подписка «Пульт» ($5.99/мес, первый месяц бесплатно — пробный период настроен в App Store Connect).
+@MainActor @Observable
+final class Subs {
+    static let productID = "ua.pultclaude.pro.monthly"
+    static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
+    static let privacy = URL(string: "https://pult-site.laau-site.workers.dev/privacy.html")!
+
+    var product: Product?
+    var active = false
+    var checked = false
+    var trialAvailable = true
+    var busy = false
+    var error: String?
+    private var updates: Task<Void, Never>?
+
+    init() {
+        updates = Task { [weak self] in
+            for await r in Transaction.updates {
+                if case .verified(let t) = r { await t.finish() }
+                await self?.refresh()
+            }
+        }
+    }
+
+    func refresh() async {
+        if product == nil { product = try? await Product.products(for: [Self.productID]).first }
+        var on = false
+        for await r in Transaction.currentEntitlements {
+            if case .verified(let t) = r, t.productID == Self.productID, t.revocationDate == nil { on = true }
+        }
+        active = on
+        if let sub = product?.subscription { trialAvailable = await sub.isEligibleForIntroOffer }
+        checked = true
+    }
+
+    func buy() async {
+        guard let product else { error = "Подписка пока недоступна. Попробуй позже."; return }
+        busy = true; defer { busy = false }
+        do {
+            switch try await product.purchase() {
+            case .success(let r):
+                if case .verified(let t) = r { await t.finish() }
+                await refresh()
+            case .pending: error = "Покупка ждёт подтверждения."
+            default: break
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func restore() async {
+        busy = true; defer { busy = false }
+        try? await AppStore.sync()
+        await refresh()
+        if !active { error = "Активная подписка не найдена." }
+    }
+}
+
+struct PaywallView: View {
+    @Environment(Subs.self) private var subs
+
+    private var price: String { subs.product?.displayPrice ?? "$5.99" }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Пульт").font(.largeTitle.bold()).foregroundStyle(Color.pText)
+                    Text("Все чаты Claude Code с компьютера — в телефоне.")
+                        .font(.body).foregroundStyle(Color.pFog)
+                }
+                .padding(.top, 40)
+
+                VStack(spacing: 0) {
+                    row("square.grid.2x2", "Все чаты плитками", "Видно, кто работает, кто ждёт, где ошибка")
+                    Divider().overlay(Color.pLine)
+                    row("bell.badge", "«Задача готова»", "Уведомление, когда Claude закончил")
+                    Divider().overlay(Color.pLine)
+                    row("slash.circle", "Режимы одним касанием", "Аналитик, варианты с картинками, совет")
+                    Divider().overlay(Color.pLine)
+                    row("photo.on.rectangle", "Фото и голос", "Прямо в чат на компьютере")
+                }
+                .background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.pLine))
+
+                VStack(spacing: 10) {
+                    Button { Task { await subs.buy() } } label: {
+                        Group {
+                            if subs.busy { ProgressView().tint(Color.pBg) }
+                            else { Text(subs.trialAvailable ? "Попробовать месяц бесплатно" : "Подписаться за \(price)/мес") }
+                        }
+                        .font(.headline).frame(maxWidth: .infinity).frame(height: 52)
+                        .foregroundStyle(Color.pBg).background(Color.pText).clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(PressStyle())
+                    .disabled(subs.busy)
+
+                    Text(subs.trialAvailable
+                         ? "Первый месяц бесплатно, затем \(price) в месяц. Отменить можно в любой момент в настройках Apple ID не позже чем за 24 часа до продления."
+                         : "\(price) в месяц, продлевается автоматически. Отменить можно в настройках Apple ID не позже чем за 24 часа до продления.")
+                        .font(.caption).foregroundStyle(Color.pDim).multilineTextAlignment(.center)
+
+                    if let e = subs.error { Text(e).font(.footnote).foregroundStyle(Color.pCoral) }
+
+                    HStack(spacing: 18) {
+                        Button("Восстановить") { Task { await subs.restore() } }
+                        Link("Условия", destination: Subs.terms)
+                        Link("Конфиденциальность", destination: Subs.privacy)
+                    }
+                    .font(.footnote).foregroundStyle(Color.pFog)
+                }
+            }
+            .padding(.horizontal, 20).padding(.bottom, 30)
+        }
+        .background(Color.pBg)
+    }
+
+    private func row(_ icon: String, _ title: String, _ sub: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.pBlue)
+                .frame(width: 32, height: 32).background(Color.pBlue.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
+                Text(sub).font(.caption).foregroundStyle(Color.pFog)
+            }
+            Spacer()
+        }
+        .padding(14)
+    }
+}

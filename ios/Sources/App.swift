@@ -32,6 +32,7 @@ extension Color {
 struct PultApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store = Store()
+    @State private var subs = Subs()
     @Environment(\.scenePhase) private var phase
     @AppStorage("theme") private var theme = "system"   // system / light / dark
 
@@ -39,12 +40,21 @@ struct PultApp: App {
         WindowGroup {
             Group {
                 if store.paired {
-                    ChatListView()
+                    // подписка обязательна; пока товар не заведён в App Store — пускаем
+                    if store.demo || subs.active || (subs.checked && subs.product == nil) {
+                        ChatListView()
+                    } else if subs.checked {
+                        PaywallView()
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.pBg)
+                    }
                 } else {
                     PairView()
                 }
             }
             .environment(store)
+            .environment(subs)
+            .task { await subs.refresh() }
             .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
             .tint(.pBlue)
             .onAppear { let a = CommandLine.arguments; if a.contains("-demo") { theme = a.contains("-dark") ? "dark" : "light" } }

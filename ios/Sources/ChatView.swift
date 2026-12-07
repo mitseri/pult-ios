@@ -14,6 +14,8 @@ struct ChatView: View {
     @State private var error: String?
     @State private var recorder = VoiceRecorder()
     @State private var vybor: VyborRef?
+    @State private var skill: Skill?
+    @State private var showSkills = false
 
     private var chat: ChatItem? { store.chats.first { $0.id == chatID } }
     private var status: Store.Status { chat.map { store.status($0) } ?? .free }
@@ -58,6 +60,8 @@ struct ChatView: View {
             await load()
             if store.demo, CommandLine.arguments.contains("-vybor") { vybor = VyborRef(id: "reviews", title: "") }
         }
+        .sheet(isPresented: $showSkills) { SkillPicker { s in withAnimation(.snappy) { skill = s } } }
+        .onChange(of: text) { old, new in if old.isEmpty && new == "/" { text = ""; showSkills = true } }
         .sheet(item: $vybor) { v in VyborView(id: v.id) { msg in Task { await send(msg) } } }
         .onChange(of: store.feedTick) { _, _ in Task { await load() } }
         .onChange(of: photos) { _, items in Task { await attach(items) } }
@@ -65,6 +69,11 @@ struct ChatView: View {
 
     private var inputBar: some View {
         VStack(spacing: 6) {
+            if let s = skill {
+                HStack { SkillChip(s: s) { withAnimation(.snappy) { skill = nil } }; Spacer() }
+                    .padding(.horizontal, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if !attached.isEmpty || uploading > 0 {
                 HStack {
                     Image(systemName: "paperclip")
@@ -75,6 +84,10 @@ struct ChatView: View {
                 .font(.footnote).foregroundStyle(Color.pFog).padding(.horizontal, 14)
             }
             HStack(alignment: .bottom, spacing: 8) {
+                Button { showSkills = true } label: {
+                    Image(systemName: "slash.circle").font(.title3).foregroundStyle(skill == nil ? Color.pFog : Color.pBlue).frame(width: 30, height: 38)
+                }
+                .accessibilityLabel("Режимы")
                 PhotosPicker(selection: $photos, maxSelectionCount: 5, matching: .images) {
                     Image(systemName: "photo").font(.title3).foregroundStyle(Color.pFog).frame(width: 34, height: 38)
                 }
@@ -88,7 +101,7 @@ struct ChatView: View {
                     Button { Task { await stop() } } label: {
                         Image(systemName: "stop.circle.fill").font(.title).foregroundStyle(Color.pCoral)
                     }
-                } else if text.isEmpty && attached.isEmpty {
+                } else if text.isEmpty && attached.isEmpty && skill == nil {
                     Button { Task { await voice() } } label: {
                         Image(systemName: recorder.on ? "stop.circle.fill" : "mic.circle.fill").font(.title)
                             .foregroundStyle(recorder.on ? Color.pCoral : Color.pText)
@@ -126,13 +139,14 @@ struct ChatView: View {
         if choice == nil && !attached.isEmpty {
             body = (body.isEmpty ? "Посмотри файлы." : body) + "\n\nФайлы (лежат на компе, посмотри их):\n" + attached.joined(separator: "\n")
         }
+        if choice == nil, let s = skill { body = s.wrap(body) }
         guard !body.isEmpty else { return }
         sending = true
         defer { sending = false }
         do {
             struct R: Decodable { var state: String? }
             let _: R = try await store.api.post("/api/send", ["chat": chatID, "text": body, "cid": UUID().uuidString])
-            if choice == nil { text = ""; attached = [] }
+            if choice == nil { text = ""; attached = []; skill = nil }
             error = nil
             feed.append(FeedItem(k: "local.\(feed.count)", who: "me", at: Date().timeIntervalSince1970, text: body))
         } catch {
