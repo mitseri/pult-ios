@@ -46,6 +46,12 @@ enum Demo {
         return p
     }()
 
+    static let rules: [Rule] = [
+        Rule(id: "u-1", title: "Отвечай по-русски, коротко", text: "Отвечай по-русски. Коротко, без вступлений.", all: true, projects: [], chats: []),
+        Rule(id: "u-2", title: "Копия перед правками", text: "Перед изменением файлов делай резервную копию.", all: false, projects: ["Сайт студии"], chats: []),
+        Rule(id: "u-3", title: "Без лишних вопросов", text: "Действуй сам, спрашивай только перед удалением и оплатой.", all: false, projects: [], chats: []),
+    ]
+
     static let projects: [Project] = [
         Project(cwd: "C:/work/sites", name: "Сайты"),
         Project(cwd: "C:/work/docs", name: "Документы"),

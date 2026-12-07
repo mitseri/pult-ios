@@ -5,6 +5,7 @@ struct ChatListView: View {
     @AppStorage("layout") private var layout = "tiles"   // tiles / panel
     @AppStorage("theme") private var theme = "system"
     @State private var showNew = false
+    @State private var showRules = false
     @State private var path: [String] = []
 
     var body: some View {
@@ -32,6 +33,11 @@ struct ChatListView: View {
                     Button { showNew = true } label: { Image(systemName: "plus") }
                 }
                 ToolbarItem(placement: .topBarTrailing) { menu }
+            }
+            .sheet(isPresented: $showRules) {
+                NavigationStack {
+                    RulesView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showRules = false } } }
+                }
             }
             .sheet(isPresented: $showNew) {
                 NewChatView { id in showNew = false; path.append(id) }
@@ -62,6 +68,7 @@ struct ChatListView: View {
                 Text("Светлая").tag("light")
                 Text("Тёмная").tag("dark")
             }
+            Button { showRules = true } label: { Label("Правила", systemImage: "text.badge.checkmark") }
             Divider()
             Button("Отвязать телефон", role: .destructive) { store.logout() }
         } label: { Image(systemName: "slider.horizontal.3") }

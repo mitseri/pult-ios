@@ -16,6 +16,7 @@ struct ChatView: View {
     @State private var vybor: VyborRef?
     @State private var skill: Skill?
     @State private var showSkills = false
+    @State private var showRules = false
 
     private var chat: ChatItem? { store.chats.first { $0.id == chatID } }
     private var status: Store.Status { chat.map { store.status($0) } ?? .free }
@@ -55,11 +56,16 @@ struct ChatView: View {
                     StatusBadge(status: status)
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showRules = true } label: { Image(systemName: "text.badge.checkmark") }
+                    .accessibilityLabel("Правила чата")
+            }
         }
         .task {
             await load()
             if store.demo, CommandLine.arguments.contains("-vybor") { vybor = VyborRef(id: "reviews", title: "") }
         }
+        .sheet(isPresented: $showRules) { ChatRulesView(chatID: chatID, project: chat?.project ?? "") }
         .sheet(isPresented: $showSkills) { SkillPicker { s in withAnimation(.snappy) { skill = s } } }
         .onChange(of: text) { old, new in if old.isEmpty && new == "/" { text = ""; showSkills = true } }
         .sheet(item: $vybor) { v in VyborView(id: v.id) { msg in Task { await send(msg) } } }

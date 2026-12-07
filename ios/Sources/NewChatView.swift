@@ -9,6 +9,8 @@ struct NewChatView: View {
     @State private var text = ""
     @State private var busy = false
     @State private var error: String?
+    @State private var rules: [Rule] = []
+    @State private var ruleOn: Set<String> = []
 
     var body: some View {
         NavigationStack {
@@ -22,6 +24,9 @@ struct NewChatView: View {
                 Section("Первое сообщение") {
                     TextField("Что сделать?", text: $text, axis: .vertical).lineLimit(3...10)
                 }
+                if !rules.isEmpty {
+                    Section { RulePicker(rules: rules, project: pick?.name ?? "", on: $ruleOn) } header: { Text("Правила") } footer: { Text("Отмеченные правила чат будет соблюдать с первого сообщения.") }
+                }
                 if let error { Text(error).foregroundStyle(Color.pCoral) }
             }
             .navigationTitle("Новый чат")
@@ -34,6 +39,7 @@ struct NewChatView: View {
                 }
             }
             .task {
+                rules = (try? await RulesAPI.list(store)) ?? []
                 if store.demo { projects = Demo.projects; return }
                 do {
                     let r: ProjectsReply = try await store.api.get("/api/projects")
@@ -51,8 +57,10 @@ struct NewChatView: View {
         defer { busy = false }
         do {
             struct R: Decodable { var chat: String }
-            let r: R = try await store.api.post("/api/new", ["cwd": pick.cwd, "text": text, "cid": UUID().uuidString,
-                                                             "chat": UUID().uuidString.lowercased()])
+            let id = UUID().uuidString.lowercased()
+            if !ruleOn.isEmpty { try await RulesAPI.setChat(store, chat: id, ids: Array(ruleOn)) }   // до первого сообщения
+            let r: R = try await store.api.post("/api/new", ["cwd": pick.cwd, "text": text, "cid": UUID().uuidString, "chat": id])
+            if r.chat != id, !ruleOn.isEmpty { try? await RulesAPI.setChat(store, chat: r.chat, ids: Array(ruleOn)) }
             await store.loadChats()
             opened(r.chat)
         } catch {
