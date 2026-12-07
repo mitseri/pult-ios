@@ -162,7 +162,7 @@ struct VyborView: View {
     private func load() async {
         if store.demo { page = Demo.vybor; loaded = true; return }
         do {
-            let obj = try await store.api.json("/api/vybor?id=" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id))
+            let obj = try await store.api.json("/api/vybor?id=" + (id.addingPercentEncoding(withAllowedCharacters: .pultSafe) ?? id))
             page = VyPage(obj["page"] as? [String: Any] ?? [:])
             let a = obj["answer"] as? [String: Any] ?? [:]
             picked = a["picked"] as? [String: [String]] ?? [:]

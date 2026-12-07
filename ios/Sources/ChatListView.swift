@@ -60,6 +60,8 @@ struct ChatListView: View {
             if store.demo, a.contains("-tiles") { layout = "tiles" }
             if store.demo, a.contains("-chat"), let c = store.chats.first { path = [c.id] }
             if store.demo, a.contains("-new") { showNew = true }
+            if store.demo, a.contains("-pc") { showPC = true }
+            if store.demo, a.contains("-rules") { showRules = true }
         }
     }
 

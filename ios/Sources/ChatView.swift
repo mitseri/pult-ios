@@ -69,6 +69,7 @@ struct ChatView: View {
         .task {
             await load()
             if store.demo, CommandLine.arguments.contains("-vybor") { vybor = VyborRef(id: "reviews", title: "") }
+            if store.demo, CommandLine.arguments.contains("-access") { showAccess = true }
         }
         .sheet(isPresented: $showAccess) { ChatAccessView(chatID: chatID) }
         .sheet(isPresented: $showRules) { ChatRulesView(chatID: chatID, project: chat?.project ?? "") }

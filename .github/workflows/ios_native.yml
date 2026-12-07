@@ -44,6 +44,30 @@ jobs:
           shot 6_chat_dark -demo -panel -dark -chat
           shot 7_vybor_light -demo -tiles -chat -vybor
           shot 8_vybor_dark -demo -tiles -dark -chat -vybor
+          shot 09_pc_screen -demo -tiles -dark -pc
+          shot 10_pc_screen_ctrl -demo -tiles -dark -pc -ctrl
+          shot 11_pc_files -demo -tiles -dark -pc -pcfiles
+          shot 12_pc_power -demo -tiles -dark -pc -pcpower
+          shot 13_pc_power_light -demo -tiles -pc -pcpower
+          shot 14_access -demo -tiles -dark -chat -access
+          shot 15_rules -demo -tiles -dark -rules
+          shot 16_new -demo -tiles -dark -new
+          shot 17_paywall -demo -dark -paywall
+          shot 18_tiles_bigfont -demo -tiles -dark -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
+          shot 19_chat_bigfont -demo -tiles -dark -chat -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
+          shot 20_power_bigfont -demo -tiles -dark -pc -pcpower -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
+          SMALL=$(xcrun simctl list devices available | grep -E "iPhone SE|iPhone 16e|iPhone 17e" | head -1 | grep -oE "[0-9A-F-]{36}" || true)
+          if [ -n "$SMALL" ]; then
+            xcrun simctl shutdown $UDID; UDID=$SMALL
+            xcrun simctl boot $UDID; xcrun simctl bootstatus $UDID -b; xcrun simctl install $UDID "$APP"
+            shot 21_small_tiles -demo -tiles -dark
+            shot 22_small_chat -demo -tiles -dark -chat
+            shot 23_small_pc_screen -demo -tiles -dark -pc -ctrl
+            shot 24_small_files -demo -tiles -dark -pc -pcfiles
+            shot 25_small_power -demo -tiles -dark -pc -pcpower
+            shot 26_small_pair
+          fi
+          xcrun simctl list devices available | grep iPhone > shots/devices.txt
       - uses: actions/upload-artifact@v4
         with:
           name: shots

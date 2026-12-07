@@ -1,3 +1,4 @@
+import UIKit
 import Foundation
 
 /// Пример данных для режима -demo (скриншоты сборки, проверка вида без компа).
@@ -57,4 +58,36 @@ enum Demo {
         Project(cwd: "C:/work/docs", name: "Документы"),
         Project(cwd: "C:/work/bots", name: "Боты"),
     ]
+}
+
+extension Demo {
+    static let files: [(String, Bool, Double)] = [
+        ("Проекты", true, 0), ("Скриншоты", true, 0), ("Отчёт за ноябрь — финальная версия для клиента.pdf", false, 2.4),
+        ("видео_монтаж_v3.mp4", false, 812), ("logo.png", false, 0.3), ("setup.exe", false, 64), ("заметки.txt", false, 0.01)
+    ]
+
+    /// Условный рабочий стол для скриншотов раздела «Компьютер».
+    static let desktop: UIImage = {
+        let size = CGSize(width: 1600, height: 900)
+        return UIGraphicsImageRenderer(size: size).image { ctx in
+            let c = ctx.cgContext
+            let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                               colors: [UIColor(hex: 0x1d2633).cgColor, UIColor(hex: 0x10141b).cgColor] as CFArray, locations: [0, 1])!
+            c.drawLinearGradient(g, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            UIColor(white: 0.08, alpha: 0.9).setFill()
+            c.fill(CGRect(x: 0, y: size.height - 56, width: size.width, height: 56))
+            let win = UIBezierPath(roundedRect: CGRect(x: 220, y: 120, width: 980, height: 600), cornerRadius: 14)
+            UIColor(hex: 0x232a35).setFill(); win.fill()
+            UIColor(hex: 0x2c3442).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 220, y: 120, width: 980, height: 52), byRoundingCorners: [.topLeft, .topRight], cornerRadii: CGSize(width: 14, height: 14)).fill()
+            for (i, w) in [620, 840, 540, 760, 480, 700].enumerated() {
+                UIColor(white: 1, alpha: i == 0 ? 0.55 : 0.18).setFill()
+                UIBezierPath(roundedRect: CGRect(x: 260, y: 210 + i * 56, width: w, height: 18), cornerRadius: 9).fill()
+            }
+            for i in 0..<4 {
+                UIColor(white: 1, alpha: 0.16).setFill()
+                UIBezierPath(roundedRect: CGRect(x: 40, y: 60 + i * 120, width: 84, height: 84), cornerRadius: 18).fill()
+            }
+        }
+    }()
 }

@@ -5,7 +5,7 @@ import UIKit
 
 struct ComputerView: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var tab = 0
+    @State private var tab = CommandLine.arguments.contains("-pcfiles") ? 1 : CommandLine.arguments.contains("-pcpower") ? 2 : 0
 
     var body: some View {
         NavigationStack {
@@ -168,11 +168,19 @@ private struct ScreenPane: View {
 
     private func post(_ path: String, _ body: [String: Any]) async {
         do { _ = try await store.api.post(path, body) as PCOK; error = nil }
-        catch { self.error = (error as? APIError)?.message ?? error.localizedDescription }
+        catch {
+            let m = (error as? APIError)?.message ?? error.localizedDescription
+            if m.contains("Управление") { control = false; self.error = "Управление выключилось само — включи снова." }
+            else { self.error = m }
+        }
     }
 
     private func loop() async {
-        if let s = try? await store.api.json("/api/screens"), let items = s["items"] as? [Any] { monitors = max(1, items.count) }
+        if store.demo { image = Demo.desktop; control = CommandLine.arguments.contains("-ctrl"); return }
+        if let s = try? await store.api.json("/api/screens") {
+            monitors = max(1, (s["items"] as? [Any])?.count ?? 1)
+            control = ((s["ctrl"] as? [String: Any])?["on"] as? Bool) ?? false
+        }
         while !Task.isCancelled {
             do {
                 let d = try await store.api.data("/api/screen?m=\(monitor)&w=1400&q=\(control ? 60 : 50)")
@@ -328,10 +336,15 @@ private struct FilesPane: View {
     }
 
     private func open(_ path: String) async {
+        if store.demo {
+            dir = "C:\Users\demo\Downloads"; up = ""; title = "Загрузки"
+            items = Demo.files.map { FItem(name: $0.0, path: $0.0, dir: $0.1, mb: $0.2) }
+            return
+        }
         loading = true
         defer { loading = false }
         do {
-            let q = path.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+            let q = path.addingPercentEncoding(withAllowedCharacters: .pultSafe) ?? ""
             let d = try await store.api.json("/api/ls?dir=" + q)
             dir = d["dir"] as? String ?? ""
             up = d["up"] as? String ?? ""
@@ -360,7 +373,7 @@ private struct FilesPane: View {
         loading = true
         defer { loading = false }
         do {
-            let q = f.path.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+            let q = f.path.addingPercentEncoding(withAllowedCharacters: .pultSafe) ?? ""
             let d = try await store.api.data("/api/oldfile?p=" + q)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(f.name)
             try d.write(to: url, options: .atomic)
@@ -504,6 +517,7 @@ struct ChatAccessView: View {
     }
 
     private func load() async {
+        if store.demo { full = true; loaded = true; return }
         do {
             let d = try await store.api.json("/api/prefs?chat=" + chatID)
             let p = d["prefs"] as? [String: Any] ?? [:]
@@ -514,7 +528,10 @@ struct ChatAccessView: View {
     }
 
     private func save(_ key: String, _ v: Bool) async {
-        do { _ = try await store.api.post("/api/prefs", ["chat": chatID, "prefs": ["full": full, "mail": mail]]) as PCOK }
-        catch { self.error = (error as? APIError)?.message ?? error.localizedDescription }
+        do { _ = try await store.api.post("/api/prefs", ["chat": chatID, "prefs": ["full": full, "mail": mail]]) as PCOK; error = nil }
+        catch {
+            if key == "full" { full = !v } else { mail = !v }
+            self.error = (error as? APIError)?.message ?? error.localizedDescription
+        }
     }
 }

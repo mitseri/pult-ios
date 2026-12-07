@@ -222,11 +222,16 @@ final class API {
             let part = data.subdata(in: off..<end)
             let up: Up = try await raw("/api/upload", part, ctype: "application/octet-stream", headers: [
                 "X-Upload-Id": String(id), "X-Offset": String(off), "X-Last": end >= data.count ? "1" : "0",
-                "X-Name": name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "photo.jpg"])
+                "X-Name": name.addingPercentEncoding(withAllowedCharacters: .pultSafe) ?? "photo.jpg"])
             if let p = up.path { path = p }
             off = end
         } while off < data.count
         if path.isEmpty { throw APIError(message: "Файл не сохранился на компе.") }
         return path
     }
+}
+
+extension CharacterSet {
+    /// Только латиница, цифры и -_.~ : кириллица и пробелы уходят как %XX (иначе мост на ПК падает).
+    static let pultSafe = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
 }

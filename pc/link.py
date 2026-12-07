@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -33,13 +34,15 @@ RELAY = os.environ.get("PULT_RELAY") or "wss://pult-relay.laau-site.workers.dev"
 CORE = os.environ.get("PULT_CORE") or "127.0.0.1:8790"
 KEY_FILE = Path.home() / ".claude" / "remote-control" / "desk_key.dat"
 OTP_TTL = 600
+BIG_FILE = 60 * 1024 * 1024
 CHUNK = 600_000          # кусок base64 в одном кадре (предел кадра ретранслятора 1 МиБ)
 
 GET_OK = {"/api/chats", "/api/feed", "/api/projects", "/api/vybor", "/api/limits", "/api/search", "/api/prefs",
-          "/api/screens", "/api/screen", "/api/media", "/api/vybor/img", "/api/settings", "/api/ls", "/api/oldfile"}
+          "/api/screens", "/api/screen", "/api/media", "/api/vybor/img", "/api/settings", "/api/ls", "/api/oldfile", "/api/rules"}
 POST_OK = {"/api/read", "/api/send", "/api/new", "/api/stop", "/api/edit", "/api/vybor", "/api/prefs",
            "/api/upload", "/api/voice", "/api/view", "/api/screen/ctrl", "/api/screen/mouse",
-           "/api/screen/key", "/api/screen/text", "/api/fs", "/api/power"}
+           "/api/screen/key", "/api/screen/text", "/api/fs", "/api/power",
+           "/api/rules/save", "/api/rules/del", "/api/rules/chat"}
 
 
 def log(*a):
@@ -240,9 +243,17 @@ class Phone:
         elif "b" in msg:
             body, ctype = json.dumps(msg["b"], ensure_ascii=False).encode(), "application/json"
         h = msg.get("h") if isinstance(msg.get("h"), dict) else None
-        r = await asyncio.to_thread(core_req, m, p, body, ctype, False, h)
-        data, ct = await asyncio.to_thread(r.read), r.headers.get("Content-Type", "")
-        status = getattr(r, "status", None) or r.code
+        try:
+            p = urllib.parse.quote(p, safe="/?&=%+:,;@!$'()*~-._")     # кириллица в пути → %XX
+            r = await asyncio.to_thread(core_req, m, p, body, ctype, False, h)
+            if int(r.headers.get("Content-Length") or 0) > BIG_FILE:
+                r.close()
+                return await self.send({"id": rid, "s": 413, "j": json.dumps({"error": "Файл больше 60 МБ — так его не передать."}, ensure_ascii=False)})
+            data, ct = await asyncio.to_thread(r.read), r.headers.get("Content-Type", "")
+            status = getattr(r, "status", None) or r.code
+        except Exception as e:
+            log(f"[{self.sid}] {m} {p}: {e}")
+            return await self.send({"id": rid, "s": 502, "j": json.dumps({"error": "Пульт на компе не ответил."}, ensure_ascii=False)})
         if ct.startswith("application/json"):
             text = data.decode("utf-8", "replace")
             if len(text) < CHUNK:
