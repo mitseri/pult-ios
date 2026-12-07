@@ -5,7 +5,7 @@ import { DurableObject } from "cloudflare:workers";
 const ROOM_RE = /^[A-Za-z0-9_-]{22,64}$/;
 const MAX_PHONES = 8;
 const MAX_FRAME = 1024 * 1024;       // предел кадра Cloudflare — 1 МиБ
-const PHONE_RATE = 120;              // кадров в минуту с одного телефона
+const PHONE_RATE = 600;              // кадров в минуту с одного телефона (600 × 480 КБ ≈ 280 МБ/мин — хватает на видео)
 const CODE_TTL = 10 * 60 * 1000;     // код входа живёт 10 минут
 const CODE_MAX = 4096;
 const PUSH_RATE = 200;               // уведомлений в час с одного ПК
