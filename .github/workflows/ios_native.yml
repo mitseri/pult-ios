@@ -37,9 +37,11 @@ jobs:
           mkdir -p shots
           shot() { n=$1; shift; xcrun simctl launch --terminate-running-process $UDID ua.pultclaude.app "$@"; sleep 10; xcrun simctl io $UDID screenshot shots/$n.png; }
           shot 1_pair
-          shot 2_chats -demo
-          shot 3_chat -demo -chat
-          shot 4_new -demo -new
+          shot 2_tiles_light -demo -tiles
+          shot 3_panel_dark -demo -panel -dark
+          shot 4_tiles_dark -demo -tiles -dark
+          shot 5_chat_light -demo -tiles -chat
+          shot 6_chat_dark -demo -panel -dark -chat
       - uses: actions/upload-artifact@v4
         with:
           name: shots

@@ -1,27 +1,38 @@
 import SwiftUI
 
-// Цвета веб-пульта core2 (app.css), чтобы приложение выглядело так же
-extension Color {
-    init(hex: UInt32) {
-        self.init(red: Double((hex >> 16) & 0xff) / 255, green: Double((hex >> 8) & 0xff) / 255, blue: Double(hex & 0xff) / 255)
+// Цвета: светлая тема — «плитки», тёмная — «пульт управления». Меняются сами по теме.
+extension UIColor {
+    convenience init(hex: UInt32) {
+        self.init(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: 1)
     }
-    static let pBg = Color(hex: 0xf3f5f9)
-    static let pPanel = Color.white
-    static let pLine = Color(hex: 0xdde3ee)
-    static let pText = Color(hex: 0x132140)
-    static let pFog = Color(hex: 0x47577a)
-    static let pDim = Color(hex: 0x66759a)
-    static let pBlue = Color(hex: 0x2563eb)
-    static let pBlueSoft = Color(hex: 0xe6eefd)
-    static let pMint = Color(hex: 0x0c7a4f)
-    static let pAmber = Color(hex: 0x9a6100)
-    static let pCoral = Color(hex: 0xcc3d34)
+}
+
+extension Color {
+    static func dyn(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
+    }
+    static let pBg = dyn(0xeef0f3, 0x15171b)
+    static let pPanel = dyn(0xffffff, 0x1f2228)
+    static let pLine = dyn(0xe3e6eb, 0x2a2e36)
+    static let pText = dyn(0x141821, 0xe6e8ec)
+    static let pFog = dyn(0x4b5563, 0x9aa3b2)
+    static let pDim = dyn(0x6a7282, 0x7d8594)
+    static let pBlue = dyn(0x2563eb, 0x6b9bff)
+    static let pMe = dyn(0x141821, 0x2a3242)          // мои сообщения
+    static let pMeText = dyn(0xffffff, 0xe6e8ec)
+    static let pMint = dyn(0x15803d, 0x3ddc84)        // работает
+    static let pAmber = dyn(0xa16207, 0xffb020)       // ждёт
+    static let pCoral = dyn(0xb91c1c, 0xff5a4f)       // ошибка
+    static let pMintSoft = dyn(0xdcfce7, 0x1b2a22)
+    static let pAmberSoft = dyn(0xfff1c2, 0x2d2717)
+    static let pCoralSoft = dyn(0xffe0dc, 0x2e1e1e)
 }
 
 @main
 struct PultApp: App {
     @State private var store = Store()
     @Environment(\.scenePhase) private var phase
+    @AppStorage("theme") private var theme = "system"   // system / light / dark
 
     var body: some Scene {
         WindowGroup {
@@ -33,8 +44,9 @@ struct PultApp: App {
                 }
             }
             .environment(store)
-            .preferredColorScheme(.light)
+            .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
             .tint(.pBlue)
+            .onAppear { if CommandLine.arguments.contains("-dark") { theme = "dark" } }
             .onChange(of: phase) { _, p in
                 if p == .active { store.start(); Task { await store.loadChats() } } else if p == .background { store.stopStream() }
             }

@@ -24,7 +24,11 @@ struct ChatView: View {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(feed) { m in MessageView(m: m) { pick in Task { await send(pick) } } }
                         if status == .working {
-                            Text("Claude работает…").font(.footnote).foregroundStyle(Color.pBlue).padding(.horizontal, 14)
+                            HStack(spacing: 7) {
+                                Circle().fill(Color.pMint).frame(width: 8, height: 8)
+                                Text("Claude работает").font(.footnote.monospaced())
+                            }
+                            .foregroundStyle(Color.pMint).padding(.horizontal, 14)
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
@@ -67,13 +71,14 @@ struct ChatView: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 PhotosPicker(selection: $photos, maxSelectionCount: 5, matching: .images) {
-                    Image(systemName: "photo").font(.title3).frame(width: 34, height: 38)
+                    Image(systemName: "photo").font(.title3).foregroundStyle(Color.pFog).frame(width: 34, height: 38)
                 }
                 TextField(recorder.on ? "Говори…" : "Сообщение", text: $text, axis: .vertical)
                     .lineLimit(1...6)
                     .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 18))
-                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.pLine))
+                    .foregroundStyle(Color.pText)
+                    .background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.pLine))
                 if status == .working && text.isEmpty {
                     Button { Task { await stop() } } label: {
                         Image(systemName: "stop.circle.fill").font(.title).foregroundStyle(Color.pCoral)
@@ -81,11 +86,11 @@ struct ChatView: View {
                 } else if text.isEmpty && attached.isEmpty {
                     Button { Task { await voice() } } label: {
                         Image(systemName: recorder.on ? "stop.circle.fill" : "mic.circle.fill").font(.title)
-                            .foregroundStyle(recorder.on ? Color.pCoral : Color.pBlue)
+                            .foregroundStyle(recorder.on ? Color.pCoral : Color.pText)
                     }
                 } else {
                     Button { Task { await send(nil) } } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.title)
+                        Image(systemName: "arrow.up.circle.fill").font(.title).foregroundStyle(Color.pText)
                     }
                     .disabled(sending || uploading > 0)
                 }
@@ -93,8 +98,8 @@ struct ChatView: View {
             .padding(.horizontal, 10)
         }
         .padding(.vertical, 8)
-        .background(Color.pPanel.opacity(0.9))
-        .overlay(alignment: .top) { Divider() }
+        .background(Color.pBg)
+        .overlay(alignment: .top) { Rectangle().fill(Color.pLine).frame(height: 1) }
     }
 
     // MARK: действия
@@ -181,24 +186,29 @@ struct MessageView: View {
     var body: some View {
         if m.who == "tool" {
             let items = m.items ?? []
-            Text(items.last.map { "⋯ " + $0 } ?? "действия")
-                .font(.caption).foregroundStyle(Color.pDim).lineLimit(1)
+            Text(items.suffix(2).joined(separator: " · ").isEmpty ? "действия" : items.suffix(2).joined(separator: " · "))
+                .font(.caption.monospaced()).foregroundStyle(Color.pDim).lineLimit(1)
                 .padding(.horizontal, 14)
         } else {
             let parsed = Choices.parse(m.text ?? "")
             VStack(alignment: m.who == "me" ? .trailing : .leading, spacing: 8) {
                 Text(markdown(parsed.text))
                     .textSelection(.enabled)
-                    .foregroundStyle(Color.pText)
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(m.who == "me" ? Color.pBlueSoft : Color.pPanel)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(m.who == "me" ? Color.clear : Color.pLine))
+                    .foregroundStyle(m.who == "me" ? Color.pMeText : Color.pText)
+                    .padding(.horizontal, 13).padding(.vertical, 10)
+                    .background(m.who == "me" ? Color.pMe : Color.pPanel)
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(m.who == "me" ? Color.clear : Color.pLine))
                 if let c = parsed.choices {
                     VStack(alignment: .leading, spacing: 6) {
                         if !c.q.isEmpty { Text(c.q).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pFog) }
                         ForEach(c.options, id: \.self) { o in
-                            Button(o) { onPick(o) }.buttonStyle(.bordered)
+                            Button { onPick(o) } label: {
+                                Text(o).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
+                                    .padding(.horizontal, 14).padding(.vertical, 8)
+                                    .background(Color.pPanel).clipShape(Capsule())
+                                    .overlay(Capsule().stroke(Color.pLine))
+                            }
                         }
                     }
                 }

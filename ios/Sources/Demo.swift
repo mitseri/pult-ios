@@ -12,7 +12,9 @@ enum Demo {
         ChatItem(id: "c3", last_sid: "s3", title: "Бот для заказов", project: "Боты", last_at: now - 7200,
                  last_text: "Добавь кнопку «Повторить заказ».", last_who: "me", read_at: now - 7000),
         ChatItem(id: "c4", last_sid: "s4", title: "Разбор логов сервера", project: "Сервер", last_at: now - 90000,
-                 last_text: "Нашёл причину: таймаут базы, поправил настройку.", last_who: "claude", read_at: now - 80000),
+                 last_text: "Не смог подключиться к базе, нужен пароль.", last_who: "claude", read_at: now - 80000, state: "error"),
+        ChatItem(id: "c5", last_sid: "s5", title: "Музыка для ролика", project: "Видео", last_at: now - 200000,
+                 last_text: "Подобрал три трека, ссылки в папке.", last_who: "claude", read_at: now - 190000),
     ]
 
     static let feed: [FeedItem] = [

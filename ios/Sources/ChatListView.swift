@@ -2,22 +2,23 @@ import SwiftUI
 
 struct ChatListView: View {
     @Environment(Store.self) private var store
+    @AppStorage("layout") private var layout = "tiles"   // tiles / panel
+    @AppStorage("theme") private var theme = "system"
     @State private var showNew = false
     @State private var path: [String] = []
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                if let e = store.lastError {
-                    Text(e).font(.footnote).foregroundStyle(Color.pCoral)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let e = store.lastError {
+                        Text(e).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal, 16)
+                    }
+                    Summary()
+                    if layout == "tiles" { tiles } else { panel }
                 }
-                ForEach(store.chats) { c in
-                    NavigationLink(value: c.id) { ChatRow(chat: c) }
-                        .listRowBackground(Color.pPanel)
-                }
+                .padding(.bottom, 20)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
             .background(Color.pBg)
             .refreshable { await store.loadChats() }
             .navigationTitle("Чаты")
@@ -28,13 +29,9 @@ struct ChatListView: View {
                         .accessibilityLabel(store.online ? "комп на связи" : "нет связи")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showNew = true } label: { Image(systemName: "square.and.pencil") }
+                    Button { showNew = true } label: { Image(systemName: "plus") }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Отвязать телефон", role: .destructive) { store.logout() }
-                    } label: { Image(systemName: "ellipsis.circle") }
-                }
+                ToolbarItem(placement: .topBarTrailing) { menu }
             }
             .sheet(isPresented: $showNew) {
                 NewChatView { id in showNew = false; path.append(id) }
@@ -42,8 +39,105 @@ struct ChatListView: View {
         }
         .task {
             store.start(); await store.loadChats()
-            if store.demo, CommandLine.arguments.contains("-chat"), let c = store.chats.first { path = [c.id] }
-            if store.demo, CommandLine.arguments.contains("-new") { showNew = true }
+            let a = CommandLine.arguments
+            if store.demo, a.contains("-panel") { layout = "panel" }
+            if store.demo, a.contains("-tiles") { layout = "tiles" }
+            if store.demo, a.contains("-chat"), let c = store.chats.first { path = [c.id] }
+            if store.demo, a.contains("-new") { showNew = true }
+        }
+    }
+
+    private var menu: some View {
+        Menu {
+            Picker("Вид", selection: $layout) {
+                Label("Плитки", systemImage: "square.grid.2x2").tag("tiles")
+                Label("Пульт", systemImage: "list.bullet").tag("panel")
+            }
+            Picker("Тема", selection: $theme) {
+                Text("Как в системе").tag("system")
+                Text("Светлая").tag("light")
+                Text("Тёмная").tag("dark")
+            }
+            Divider()
+            Button("Отвязать телефон", role: .destructive) { store.logout() }
+        } label: { Image(systemName: "slider.horizontal.3") }
+    }
+
+    private var tiles: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            ForEach(store.chats) { c in
+                NavigationLink(value: c.id) { ChatTile(chat: c) }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private var panel: some View {
+        LazyVStack(spacing: 0) {
+            ForEach(store.chats) { c in
+                NavigationLink(value: c.id) { ChatRow(chat: c) }.buttonStyle(.plain)
+                Rectangle().fill(Color.pLine).frame(height: 1)
+            }
+        }
+        .overlay(alignment: .top) { Rectangle().fill(Color.pLine).frame(height: 1) }
+    }
+}
+
+// MARK: - Сводка «работает / ждёт / ошибка»
+
+struct Summary: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let st = store.chats.map { store.status($0) }
+        HStack(spacing: 8) {
+            cell(st.filter { $0 == .working || $0 == .queued }.count, "работает", .pMint)
+            cell(st.filter { $0 == .waiting }.count, "ждёт", .pAmber)
+            cell(st.filter { $0 == .error }.count, "ошибка", .pCoral)
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private func cell(_ n: Int, _ t: String, _ c: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(n)").font(.title2.weight(.bold).monospacedDigit()).foregroundStyle(n > 0 ? c : Color.pText)
+            Text(t).font(.caption.monospaced()).foregroundStyle(Color.pDim)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Color.pPanel)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pLine))
+    }
+}
+
+// MARK: - Состояния
+
+extension Store.Status {
+    var label: String? {
+        switch self {
+        case .working: "работает"
+        case .queued: "в очереди"
+        case .waiting: "ждёт ответа"
+        case .error: "ошибка"
+        case .free: nil
+        }
+    }
+    var color: Color {
+        switch self {
+        case .working: .pMint
+        case .queued: .pDim
+        case .waiting: .pAmber
+        case .error: .pCoral
+        case .free: Color.pDim.opacity(0.4)
+        }
+    }
+    var tile: Color {
+        switch self {
+        case .working: .pMintSoft
+        case .waiting: .pAmberSoft
+        case .error: .pCoralSoft
+        default: .pPanel
         }
     }
 }
@@ -51,45 +145,72 @@ struct ChatListView: View {
 struct StatusBadge: View {
     let status: Store.Status
     var body: some View {
-        switch status {
-        case .working: label("работает", .pBlue)
-        case .queued: label("в очереди", .pDim)
-        case .waiting: label("ждёт ответа", .pAmber)
-        case .error: label("ошибка", .pCoral)
-        case .free: EmptyView()
+        if let l = status.label {
+            Text(l.uppercased()).font(.caption2.weight(.bold).monospaced()).foregroundStyle(status.color)
         }
-    }
-
-    private func label(_ t: String, _ c: Color) -> some View {
-        Text(t).font(.caption.weight(.semibold)).foregroundStyle(c)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(c.opacity(0.1)).clipShape(Capsule())
     }
 }
 
+/// Плитка: цвет фона = состояние чата.
+struct ChatTile: View {
+    @Environment(Store.self) private var store
+    let chat: ChatItem
+
+    var body: some View {
+        let st = store.status(chat)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(ago(chat.last_at)).font(.caption2).foregroundStyle(Color.pDim)
+                Spacer()
+                if (chat.pin ?? 0) > 0 { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.pDim) }
+                if store.unread(chat) { Circle().fill(Color.pBlue).frame(width: 8, height: 8) }
+            }
+            Text(chat.title ?? "Без названия").font(.subheadline.weight(.bold)).foregroundStyle(Color.pText).lineLimit(2)
+            StatusBadge(status: st)
+            if let t = chat.last_text, !t.isEmpty {
+                Text((chat.last_who == "me" ? "Ты: " : "") + t).font(.caption).foregroundStyle(Color.pFog).lineLimit(4)
+            }
+            Spacer(minLength: 0)
+            Text(chat.project ?? "").font(.caption2).foregroundStyle(Color.pDim).lineLimit(1)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 160, alignment: .topLeading)
+        .background(st.tile)
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(st == .free || st == .queued ? Color.pLine : .clear))
+    }
+}
+
+/// Строка пульта: огонёк состояния, моноширинные подписи.
 struct ChatRow: View {
     @Environment(Store.self) private var store
     let chat: ChatItem
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                if (chat.pin ?? 0) > 0 { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.pDim) }
-                Text(chat.title ?? "Без названия").font(.body.weight(store.unread(chat) ? .semibold : .regular))
-                    .foregroundStyle(Color.pText).lineLimit(1)
-                Spacer(minLength: 4)
-                if store.unread(chat) { Circle().fill(Color.pBlue).frame(width: 8, height: 8) }
-                Text(ago(chat.last_at)).font(.caption).foregroundStyle(Color.pDim)
-            }
-            HStack(spacing: 6) {
-                StatusBadge(status: store.status(chat))
-                Text(chat.project ?? "").font(.caption).foregroundStyle(Color.pDim).lineLimit(1)
-            }
-            if let t = chat.last_text, !t.isEmpty {
-                Text((chat.last_who == "me" ? "Ты: " : "") + t).font(.subheadline).foregroundStyle(Color.pFog).lineLimit(2)
+        let st = store.status(chat)
+        HStack(alignment: .top, spacing: 10) {
+            Circle().fill(st.color).frame(width: 9, height: 9)
+                .overlay(Circle().stroke(st.color.opacity(st == .working ? 0.25 : 0), lineWidth: 6))
+                .padding(.top, 6)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    if (chat.pin ?? 0) > 0 { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.pDim) }
+                    Text(chat.title ?? "Без названия").font(.body.weight(.semibold)).foregroundStyle(Color.pText).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if store.unread(chat) { Circle().fill(Color.pBlue).frame(width: 7, height: 7) }
+                    Text(ago(chat.last_at)).font(.caption.monospaced()).foregroundStyle(Color.pDim)
+                }
+                HStack(spacing: 8) {
+                    StatusBadge(status: st)
+                    Text((chat.project ?? "").uppercased()).font(.caption2.monospaced()).foregroundStyle(Color.pDim).lineLimit(1)
+                }
+                if let t = chat.last_text, !t.isEmpty {
+                    Text((chat.last_who == "me" ? "Ты: " : "") + t).font(.subheadline).foregroundStyle(Color.pFog).lineLimit(2)
+                }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 16).padding(.vertical, 11)
+        .contentShape(Rectangle())
     }
 }
 
@@ -100,5 +221,6 @@ func ago(_ t: Double?) -> String {
     if s < 60 { return "сейчас" }
     if s < 3600 { return "\(Int(s / 60)) мин" }
     if Calendar.current.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
+    if Calendar.current.isDateInYesterday(d) { return "вчера" }
     return d.formatted(.dateTime.day().month(.abbreviated))
 }
