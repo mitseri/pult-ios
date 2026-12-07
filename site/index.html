@@ -4,7 +4,8 @@
 <meta name="description" content="Управляйте чатами Claude Code на своём компьютере с iPhone: все чаты на одном экране, уведомление «задача готова», фото, голос, режимы одним касанием.">
 <meta name="theme-color" content="#07090b">
 <link rel="stylesheet" href="style.css"></head><body>
-<div class="aura"><i></i><i></i><i></i></div>
+<div class="bgv"><video id="bgv" autoplay muted loop playsinline preload="auto" poster="img/waterfall.jpg"><source src="img/waterfall.mp4" type="video/mp4"></video></div>
+<div class="aura soft"><i></i><i></i><i></i></div>
 
 <header><div class="wrap"><a class="logo" href="./"><b></b>Пульт</a>
 <nav><a href="#features">Возможности</a><a href="#how">Как работает</a><a href="#price">Цена</a><a href="support.html">Поддержка</a><a class="cta" href="#download">Скачать</a></nav></div></header>
@@ -70,13 +71,15 @@
 <footer><div class="wrap"><span>© 2026 Пульт</span><a href="privacy.html">Конфиденциальность</a><a href="support.html">Поддержка</a></div></footer>
 
 <script>
+if(matchMedia('(prefers-reduced-motion:reduce)').matches)document.getElementById('bgv').pause();
 // появление карточек в 3D
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('on');io.unobserve(e.target)}}),{threshold:.15});
 document.querySelectorAll('.rise').forEach((el,i)=>{el.style.transitionDelay=(i%3)*90+'ms';io.observe(el)});
 // телефоны поворачиваются за мышкой и при прокрутке
 const ph=document.getElementById('phones'),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
 let mx=0,my=0,raf=0;
-function draw(){raf=0;const s=Math.min(scrollY/600,1);ph.style.transform=`rotateY(${mx*14}deg) rotateX(${-my*10+s*18}deg) translateZ(${-s*120}px)`}
+const bv=document.getElementById('bgv');
+function draw(){raf=0;const s=Math.min(scrollY/600,1);bv.style.transform=`scale(${1.12-s*.06}) translate3d(${-mx*18}px,${-my*12+scrollY*.06}px,0)`;ph.style.transform=`rotateY(${mx*14}deg) rotateX(${-my*10+s*18}deg) translateZ(${-s*120}px)`}
 if(!still){
   addEventListener('pointermove',e=>{mx=e.clientX/innerWidth-.5;my=e.clientY/innerHeight-.5;raf||(raf=requestAnimationFrame(draw))});
   addEventListener('scroll',()=>{raf||(raf=requestAnimationFrame(draw))},{passive:true});
