@@ -25,7 +25,7 @@ struct ChatView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 6) {
+                    LazyVStack(alignment: .leading, spacing: 9) {
                         ForEach(feed) { m in MessageView(m: m, onPick: { pick in Task { await send(pick) } }, onVybor: { vybor = $0 }) }
                         if status == .working {
                             HStack(spacing: 7) {
@@ -36,7 +36,7 @@ struct ChatView: View {
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 12)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: feed.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
@@ -221,7 +221,7 @@ struct MessageView: View {
                 Text(markdown(parsed.text))
                     .textSelection(.enabled)
                     .foregroundStyle(m.who == "me" ? Color.pMeText : Color.pText)
-                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(m.who == "me" ? Color.pMe : Color.pPanel.opacity(0.82))
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(m.who == "me" ? Color.clear : Color.white.opacity(0.12)))

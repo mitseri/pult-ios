@@ -11,7 +11,7 @@ struct ChatListView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 12) {
                     if let e = store.lastError {
                         Text(e).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal, 16)
                     }
@@ -76,12 +76,12 @@ struct ChatListView: View {
     }
 
     private var tiles: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             ForEach(store.chats) { c in
                 NavigationLink(value: c.id) { ChatTile(chat: c) }.buttonStyle(GlassPress()).pScroll3D()
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 14)
     }
 
     private var panel: some View {
@@ -169,7 +169,7 @@ struct ChatTile: View {
 
     var body: some View {
         let st = store.status(chat)
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 Text(chat.project ?? "").font(.caption2).foregroundStyle(Color.pDim).lineLimit(1)
                 Spacer(minLength: 2)
@@ -183,8 +183,8 @@ struct ChatTile: View {
                 Text((chat.last_who == "me" ? "Ты: " : "") + t).font(.caption).foregroundStyle(Color.pFog).lineLimit(2)
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+        .padding(13)
+        .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
         .pGlass(18, tint: st == .free || st == .queued ? nil : st.color)
         .contentShape(RoundedRectangle(cornerRadius: 18))
     }
@@ -218,7 +218,7 @@ struct ChatRow: View {
                 }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
+        .padding(.horizontal, 14).padding(.vertical, 11)
         .contentShape(Rectangle())
     }
 }
