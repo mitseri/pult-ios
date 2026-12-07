@@ -102,7 +102,7 @@ struct Summary: View {
 
     var body: some View {
         let st = store.chats.map { store.status($0) }
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             cell(st.filter { $0 == .working || $0 == .queued }.count, "работает", .pMint)
             cell(st.filter { $0 == .waiting }.count, "ждёт", .pAmber)
             cell(st.filter { $0 == .error }.count, "ошибка", .pCoral)
@@ -117,7 +117,7 @@ struct Summary: View {
         HStack(spacing: 5) {
             Circle().fill(n > 0 ? c : Color.pDim.opacity(0.4)).frame(width: 7, height: 7)
             Text("\(n)").font(.subheadline.weight(.bold).monospacedDigit()).foregroundStyle(n > 0 ? c : Color.pText)
-            Text(t).font(.caption).foregroundStyle(Color.pDim)
+            Text(t).font(.caption).foregroundStyle(Color.pDim).lineLimit(1).minimumScaleFactor(0.8)
         }
     }
 }
@@ -157,7 +157,7 @@ struct StatusBadge: View {
     let status: Store.Status
     var body: some View {
         if let l = status.label {
-            Text(l.uppercased()).font(.caption2.weight(.bold).monospaced()).foregroundStyle(status.color)
+            Text(l.uppercased()).font(.caption2.weight(.bold).monospaced()).foregroundStyle(status.color).lineLimit(1).truncationMode(.tail)
         }
     }
 }
@@ -173,7 +173,7 @@ struct ChatTile: View {
             HStack(spacing: 5) {
                 Text(chat.project ?? "").font(.caption2).foregroundStyle(Color.pDim).lineLimit(1)
                 Spacer(minLength: 2)
-                Text(ago(chat.last_at)).font(.caption2.monospacedDigit()).foregroundStyle(Color.pDim)
+                Text(ago(chat.last_at)).font(.caption2.monospacedDigit()).foregroundStyle(Color.pDim).lineLimit(1).fixedSize()
                 if (chat.pin ?? 0) > 0 { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.pDim) }
                 if store.unread(chat) { Circle().fill(Color.pBlue).frame(width: 8, height: 8) }
             }
@@ -185,6 +185,7 @@ struct ChatTile: View {
         }
         .padding(13)
         .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
+        .clipShape(RoundedRectangle(cornerRadius: 18))
         .pGlass(18, tint: st == .free || st == .queued ? nil : st.color)
         .contentShape(RoundedRectangle(cornerRadius: 18))
     }
@@ -207,7 +208,7 @@ struct ChatRow: View {
                     Text(chat.title ?? "Без названия").font(.body.weight(.semibold)).foregroundStyle(Color.pText).lineLimit(1)
                     Spacer(minLength: 4)
                     if store.unread(chat) { Circle().fill(Color.pBlue).frame(width: 7, height: 7) }
-                    Text(ago(chat.last_at)).font(.caption.monospaced()).foregroundStyle(Color.pDim)
+                    Text(ago(chat.last_at)).font(.caption.monospaced()).foregroundStyle(Color.pDim).lineLimit(1).fixedSize()
                 }
                 HStack(spacing: 8) {
                     StatusBadge(status: st)

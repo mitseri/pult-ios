@@ -231,7 +231,7 @@ struct MessageView: View {
                         HStack(spacing: 10) {
                             Image(systemName: "list.bullet.rectangle").font(.title3)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(v.title).font(.subheadline.weight(.bold))
+                                Text(v.title).font(.subheadline.weight(.bold)).lineLimit(2)
                                 Text("ОТКРЫТЬ ВЫБОР").font(.caption2.weight(.bold).monospaced()).foregroundStyle(Color.pDim)
                             }
                             Spacer(minLength: 0)
@@ -250,6 +250,7 @@ struct MessageView: View {
                         ForEach(c.options, id: \.self) { o in
                             Button { onPick(o) } label: {
                                 Text(o).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
+                                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                     .padding(.horizontal, 14).padding(.vertical, 8)
                                     .pGlassCapsule(interactive: true)
                             }
