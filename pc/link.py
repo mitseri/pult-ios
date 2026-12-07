@@ -25,7 +25,7 @@ import e2e
 
 HERE = Path(__file__).resolve().parent
 STATE = Path(os.environ.get("PULT_LINK_STATE") or HERE / "link_state.json")
-RELAY = os.environ.get("PULT_RELAY") or "wss://pult-relay.example.workers.dev"
+RELAY = os.environ.get("PULT_RELAY") or "wss://pult-relay.laau-site.workers.dev"
 CORE = os.environ.get("PULT_CORE") or "127.0.0.1:8790"
 KEY_FILE = Path.home() / ".claude" / "remote-control" / "desk_key.dat"
 OTP_TTL = 600
