@@ -127,3 +127,6 @@ footer a:hover{color:var(--text)}
   *{animation:none!important;transition:none!important}
   .rise{opacity:1;transform:none}
 }
+
+.perks{list-style:none;display:grid;gap:10px;margin-top:22px;font-size:18px;color:var(--fog)}.perks b{color:#fff;font-weight:600}
+#price.section{padding:20px 0 60px}
