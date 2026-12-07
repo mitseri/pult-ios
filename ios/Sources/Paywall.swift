@@ -69,11 +69,13 @@ struct PaywallView: View {
                 GlassHero().frame(maxWidth: .infinity).padding(.top, 24)
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Пульт").font(.largeTitle.bold()).foregroundStyle(Color.pText)
-                    Text("Все чаты Claude Code с компьютера — в телефоне.")
+                    Text("Твой компьютер и все чаты Claude Code — в телефоне.")
                         .font(.body).foregroundStyle(Color.pFog)
                 }
 
                 VStack(spacing: 0) {
+                    row("desktopcomputer", "Компьютер в кармане", "Экран вживую, клики, файлы, выключение")
+                    Divider().opacity(0.5)
                     row("square.grid.2x2", "Все чаты плитками", "Видно, кто работает, кто ждёт, где ошибка")
                     Divider().opacity(0.5)
                     row("bell.badge", "«Задача готова»", "Уведомление, когда Claude закончил")

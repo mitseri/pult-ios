@@ -4,6 +4,7 @@ import UIKit
 // MARK: - Компьютер: экран, файлы, питание
 
 struct ComputerView: View {
+    @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var tab = CommandLine.arguments.contains("-pcfiles") ? 1 : CommandLine.arguments.contains("-pcpower") ? 2 : 0
 
@@ -17,6 +18,7 @@ struct ComputerView: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 14)
+                if !store.online && !store.demo { OfflineBanner().padding(.horizontal, 14) }
                 Group {
                     switch tab {
                     case 0: ScreenPane()
@@ -49,6 +51,10 @@ private struct ScreenPane: View {
     @State private var monitors = 1
     @State private var flash: CGPoint?
     @State private var rightNext = false
+    @State private var zoom: CGFloat = 1
+    @State private var zoomBase: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @State private var panBase: CGSize = .zero
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -58,14 +64,38 @@ private struct ScreenPane: View {
                 if let image {
                     GeometryReader { g in
                         let fit = fitRect(image.size, in: g.size)
-                        Image(uiImage: image).resizable().interpolation(.medium)
+                        Image(uiImage: image).resizable().interpolation(zoom > 1 ? .high : .medium)
                             .frame(width: fit.width, height: fit.height)
-                            .position(x: fit.midX, y: fit.midY)
+                            .overlay(alignment: .topLeading) {
+                                if let f = flash {
+                                    Circle().stroke(Color.pMint, lineWidth: 2 / zoom).frame(width: 26 / zoom, height: 26 / zoom)
+                                        .position(f).transition(.scale.combined(with: .opacity))
+                                }
+                            }
+                            .contentShape(Rectangle())
                             .gesture(SpatialTapGesture().onEnded { v in tap(v.location, fit, rightNext ? "right" : "left"); rightNext = false })
-                        if let f = flash {
-                            Circle().stroke(Color.pMint, lineWidth: 2).frame(width: 26, height: 26).position(f)
-                                .transition(.scale.combined(with: .opacity))
+                            .scaleEffect(zoom)
+                            .offset(pan)
+                            .position(x: fit.midX, y: fit.midY)
+                            .gesture(MagnifyGesture()
+                                .onChanged { v in zoom = min(4, max(1, zoomBase * v.magnification)); clampPan(fit.size) }
+                                .onEnded { _ in zoomBase = zoom; if zoom < 1.05 { resetZoom() } })
+                            .simultaneousGesture(DragGesture(minimumDistance: 12)
+                                .onChanged { v in
+                                    guard zoom > 1 else { return }
+                                    pan = CGSize(width: panBase.width + v.translation.width, height: panBase.height + v.translation.height)
+                                    clampPan(fit.size)
+                                }
+                                .onEnded { _ in panBase = pan })
+                    }
+                    if zoom > 1 {
+                        Button { withAnimation(.snappy) { resetZoom() } } label: {
+                            Text("\(String(format: "%.1f", zoom))×").font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(Color.pText).padding(.horizontal, 10).frame(minHeight: 32)
+                                .pGlassCapsule()
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(8)
+                        .accessibilityLabel("Сбросить увеличение")
                     }
                 } else {
                     ProgressView().tint(Color.pFog)
@@ -80,12 +110,12 @@ private struct ScreenPane: View {
                 Toggle(isOn: Binding(get: { control }, set: { v in Task { await setControl(v) } })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Управлять").font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
-                        Text(control ? "Нажатие по экрану — клик" : "Только смотреть").font(.caption).foregroundStyle(Color.pDim).lineLimit(1)
+                        Text(control ? "Нажатие — клик, два пальца — зум" : "Смотреть · два пальца — зум").font(.caption).foregroundStyle(Color.pDim).lineLimit(1)
                     }
                 }
                 .tint(Color.pMint)
                 if monitors > 1 {
-                    Button { monitor = monitor % monitors + 1; image = nil } label: {
+                    Button { monitor = monitor % monitors + 1; image = nil; resetZoom() } label: {
                         Label("\(monitor)", systemImage: "display.2").font(.subheadline.weight(.semibold))
                     }
                     .buttonStyle(.bordered).tint(Color.pFog)
@@ -102,15 +132,16 @@ private struct ScreenPane: View {
                             .submitLabel(.send).onSubmit { Task { await sendText() } }
                             .padding(.horizontal, 12).padding(.vertical, 9)
                             .pGlassCapsule()
-                        Button { Task { await sendText() } } label: { Image(systemName: "arrow.up").font(.body.weight(.bold)) }
+                        Button { Task { await sendText() } } label: { Image(systemName: "arrow.up").font(.body.weight(.bold)).frame(width: 30, height: 30) }.accessibilityLabel("Напечатать")
                             .buttonStyle(.borderedProminent).tint(Color.pBlue).clipShape(Circle())
                             .disabled(text.isEmpty)
                     }
                     HStack(spacing: 8) {
                         key("Enter", 13); key("Esc", 27); key("⌫", 8)
                         Button { rightNext.toggle() } label: { Text("ПКМ").foregroundStyle(rightNext ? Color.pMint : Color.pText) }.buttonStyle(KeyStyle())
-                        Button { Task { await wheel(-3) } } label: { Image(systemName: "chevron.up") }.buttonStyle(KeyStyle())
-                        Button { Task { await wheel(3) } } label: { Image(systemName: "chevron.down") }.buttonStyle(KeyStyle())
+                            .accessibilityLabel(rightNext ? "Правый клик включён" : "Следующий клик — правый")
+                        Button { Task { await wheel(-3) } } label: { Image(systemName: "chevron.up") }.buttonStyle(KeyStyle()).accessibilityLabel("Прокрутить вверх")
+                        Button { Task { await wheel(3) } } label: { Image(systemName: "chevron.down") }.buttonStyle(KeyStyle()).accessibilityLabel("Прокрутить вниз")
                     }
                 }
                 .padding(.horizontal, 14)
@@ -128,6 +159,13 @@ private struct ScreenPane: View {
         Button { Task { await post("/api/screen/key", ["vk": vk]) } } label: { Text(t).lineLimit(1) }.buttonStyle(KeyStyle())
     }
 
+    private func resetZoom() { zoom = 1; zoomBase = 1; pan = .zero; panBase = .zero }
+
+    private func clampPan(_ s: CGSize) {
+        let mx = s.width * (zoom - 1) / 2, my = s.height * (zoom - 1) / 2
+        pan = CGSize(width: min(mx, max(-mx, pan.width)), height: min(my, max(-my, pan.height)))
+    }
+
     private func fitRect(_ s: CGSize, in box: CGSize) -> CGRect {
         guard s.width > 0, s.height > 0 else { return .zero }
         let k = min(box.width / s.width, box.height / s.height)
@@ -139,7 +177,7 @@ private struct ScreenPane: View {
         guard control, r.width > 0 else { typing = false; return }
         // p — в координатах самой картинки
         let x = min(1, max(0, p.x / r.width)), y = min(1, max(0, p.y / r.height))
-        withAnimation(.easeOut(duration: 0.2)) { flash = CGPoint(x: r.minX + p.x, y: r.minY + p.y) }
+        withAnimation(.easeOut(duration: 0.2)) { flash = p }
         Task {
             await post("/api/screen/mouse", ["a": "click", "x": x, "y": y, "b": b, "m": monitor])
             try? await Task.sleep(for: .milliseconds(350))
@@ -198,7 +236,7 @@ private struct KeyStyle: ButtonStyle {
         configuration.label
             .font(.footnote.weight(.semibold).monospaced())
             .foregroundStyle(Color.pText)
-            .frame(maxWidth: .infinity, minHeight: 36)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .pGlass(12, interactive: true)
             .scaleEffect(configuration.isPressed ? 0.94 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
@@ -395,7 +433,7 @@ private struct ShareSheet: UIViewControllerRepresentable {
 private struct PowerPane: View {
     @Environment(Store.self) private var store
     @State private var ask: String?
-    @State private var pending = false
+    @AppStorage("powerUntil") private var until: Double = 0
     @State private var done: String?
     @State private var error: String?
 
@@ -404,14 +442,20 @@ private struct PowerPane: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if pending {
-                    HStack(spacing: 10) {
-                        Image(systemName: "timer").foregroundStyle(Color.pAmber)
-                        Text("Компьютер скоро выключится").font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText).lineLimit(1)
-                        Spacer(minLength: 4)
-                        Button("Отменить") { Task { await power("cancel") } }.font(.subheadline.weight(.bold))
+                TimelineView(.periodic(from: .now, by: 1)) { t in
+                    if until > t.date.timeIntervalSince1970 {
+                        HStack(spacing: 10) {
+                            Image(systemName: "timer").foregroundStyle(Color.pAmber)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Компьютер скоро выключится").font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
+                                Text(Date(timeIntervalSince1970: until), style: .timer).font(.caption.monospacedDigit()).foregroundStyle(Color.pDim)
+                            }
+                            Spacer(minLength: 4)
+                            Button("Отменить") { Task { await power("cancel") } }
+                                .font(.subheadline.weight(.bold)).buttonStyle(.borderedProminent).tint(Color.pAmber)
+                        }
+                        .padding(14).pGlass(16, tint: .pAmber)
                     }
-                    .padding(14).pGlass(16, tint: .pAmber)
                 }
                 section("Питание")
                 LazyVGrid(columns: cols, spacing: 10) {
@@ -446,7 +490,7 @@ private struct PowerPane: View {
         Button { if danger { ask = a } else { Task { await power(a) } } } label: {
             VStack(alignment: .leading, spacing: 10) {
                 Image(systemName: icon).font(.title3).foregroundStyle(danger ? Color.pCoral : Color.pText)
-                Text(t).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText).lineLimit(1).minimumScaleFactor(0.85)
+                Text(t).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText).lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
@@ -458,7 +502,7 @@ private struct PowerPane: View {
     private func power(_ a: String) async {
         do {
             let r = try await store.api.post("/api/power", ["a": a]) as PCOK
-            pending = r.pending ?? false
+            if a == "cancel" { until = 0 } else if r.pending == true { until = Date().timeIntervalSince1970 + 60 }
             done = ["lock": "Заблокирован", "sleep": "Уходит в сон", "cancel": "Отменено", "off": "Выключится через минуту",
                     "restart": "Перезагрузится через минуту"][a]
             error = nil

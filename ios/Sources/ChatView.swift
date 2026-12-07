@@ -73,8 +73,8 @@ struct ChatView: View {
         }
         .sheet(isPresented: $showAccess) { ChatAccessView(chatID: chatID) }
         .sheet(isPresented: $showRules) { ChatRulesView(chatID: chatID, project: chat?.project ?? "") }
-        .sheet(isPresented: $showSkills) { SkillPicker { s in withAnimation(.snappy) { skill = s } } }
-        .onChange(of: text) { old, new in if old.isEmpty && new == "/" { text = ""; showSkills = true } }
+        .sheet(isPresented: $showSkills) { SkillPicker { s in withAnimation(.snappy) { skill = s; if text == "/" { text = "" } } } }
+        .onChange(of: text) { old, new in if old.isEmpty && new == "/" { showSkills = true } }
         .sheet(item: $vybor) { v in VyborView(id: v.id) { msg in Task { await send(msg) } } }
         .onChange(of: store.feedTick) { _, _ in Task { await load() } }
         .onChange(of: photos) { _, items in Task { await attach(items) } }

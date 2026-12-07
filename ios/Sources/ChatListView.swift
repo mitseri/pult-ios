@@ -7,12 +7,16 @@ struct ChatListView: View {
     @State private var showNew = false
     @State private var showRules = false
     @State private var showPC = false
+    @State private var askUnpair = false
     @State private var path: [String] = []
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    if !store.online && !store.demo && !store.chats.isEmpty {
+                        OfflineBanner().padding(.horizontal, 10)
+                    }
                     if let e = store.lastError {
                         Text(e).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal, 16)
                     }
@@ -45,6 +49,9 @@ struct ChatListView: View {
                 }
             }
             .sheet(isPresented: $showPC) { ComputerView() }
+            .confirmationDialog("Отвязать этот телефон?", isPresented: $askUnpair, titleVisibility: .visible) {
+                Button("Отвязать", role: .destructive) { store.logout() }
+            } message: { Text("Чтобы вернуться, нужно будет снова отсканировать QR на компьютере.") }
             .sheet(isPresented: $showNew) {
                 NewChatView { id in showNew = false; path.append(id) }
             }
@@ -78,7 +85,7 @@ struct ChatListView: View {
             }
             Button { showRules = true } label: { Label("Правила", systemImage: "text.badge.checkmark") }
             Divider()
-            Button("Отвязать телефон", role: .destructive) { store.logout() }
+            Button("Отвязать телефон", role: .destructive) { askUnpair = true }
         } label: { Image(systemName: "slider.horizontal.3") }
     }
 
@@ -99,6 +106,24 @@ struct ChatListView: View {
             }
         }
         .overlay(alignment: .top) { Rectangle().fill(Color.pLine).frame(height: 1) }
+    }
+}
+
+/// Плашка: комп не отвечает.
+struct OfflineBanner: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "wifi.exclamationmark").foregroundStyle(Color.pAmber)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Компьютер не на связи").font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
+                Text("Проверь, что он включён и «Пульт» запущен. Переподключаюсь сам.").font(.caption).foregroundStyle(Color.pDim)
+            }
+            Spacer(minLength: 0)
+            ProgressView().controlSize(.small).tint(Color.pDim)
+        }
+        .padding(12)
+        .pGlass(16, tint: .pAmber)
+        .accessibilityElement(children: .combine)
     }
 }
 

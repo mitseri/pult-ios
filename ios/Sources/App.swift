@@ -83,9 +83,11 @@ struct PairView: View {
             if !tailscale {
                 Text("На компьютере открой программу «Пульт» и нажми «Подключить телефон». Наведи камеру на QR-код или введи код под ним.")
                     .foregroundStyle(Color.pFog)
+                if let r = store.logoutReason, error == nil { Text(r).foregroundStyle(Color.pAmber).font(.callout) }
                 if let error { Text(error).foregroundStyle(Color.pCoral).font(.callout) }
                 Button {
                     error = nil
+                    store.logoutReason = nil
                     scanning = true
                 } label: {
                     Label(busy ? "Подключаюсь…" : "Сканировать QR", systemImage: "qrcode.viewfinder")

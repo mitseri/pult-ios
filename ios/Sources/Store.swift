@@ -13,6 +13,7 @@ final class Store {
     var online = false
     var feedTick = 0                         // растёт, когда в каком-то чате что-то закончилось — лента дочитывается
     var lastError: String?
+    var logoutReason: String?
     let demo = CommandLine.arguments.contains("-demo")   // показ без компа: для скриншотов сборки
 
     private(set) var api: API
@@ -122,7 +123,11 @@ final class Store {
                     }
                 } catch {
                     let m = (error as? APIError)?.message
-                    if m == "нет доступа" || m == RelayConn.unpaired { self.logout(); return }
+                    if m == "нет доступа" || m == RelayConn.unpaired {
+                        self.logout()
+                        self.logoutReason = "Компьютер отвязал этот телефон. Подключи заново: на компе «Пульт» → «Подключить телефон»."
+                        return
+                    }
                 }
                 self.online = false
                 try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
