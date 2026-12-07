@@ -1,0 +1,81 @@
+name: iOS build
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ios_native.yml"]
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: "Upload to TestFlight (true/false)"
+        default: "false"
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); sudo xcode-select -s "$X"; xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build for simulator and take screenshots
+        working-directory: ios
+        run: |
+          xcodebuild -project Pult.xcodeproj -scheme Pult -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath $RUNNER_TEMP/dd \
+            CODE_SIGNING_ALLOWED=NO build > $RUNNER_TEMP/b.log 2>&1 || { grep -E 'error:' $RUNNER_TEMP/b.log | sort -u | head -40; exit 1; }
+          grep -E 'warning:' $RUNNER_TEMP/b.log | grep Sources | sort -u | head -20 || true
+          APP=$(find $RUNNER_TEMP/dd -name "App.app" -path "*iphonesimulator*" | head -1)
+          test -d "$APP"
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone 1[67]" | head -1 | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot $UDID; xcrun simctl bootstatus $UDID -b
+          xcrun simctl install $UDID "$APP"
+          mkdir -p shots
+          shot() { n=$1; shift; xcrun simctl launch --terminate-running-process $UDID ua.pultclaude.app "$@"; sleep 10; xcrun simctl io $UDID screenshot shots/$n.png; }
+          shot 1_pair
+          shot 2_chats -demo
+          shot 3_chat -demo -chat
+          shot 4_new -demo -new
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: ios/shots
+      - name: Write App Store Connect API key
+        if: ${{ inputs.upload == 'true' }}
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p ~/private_keys
+          echo "$ASC_KEY_P8" | base64 -d > ~/private_keys/AuthKey_${{ secrets.ASC_KEY_ID }}.p8
+      - name: Archive
+        if: ${{ inputs.upload == 'true' }}
+        working-directory: ios
+        run: |
+          xcodebuild -project Pult.xcodeproj -scheme Pult -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath $RUNNER_TEMP/App.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM=${{ secrets.APPLE_TEAM_ID }} \
+            CURRENT_PROJECT_VERSION=$((100 + ${{ github.run_number }})) \
+            archive 2>&1 | tail -n 60
+          test -d $RUNNER_TEMP/App.xcarchive
+      - name: Export + upload to TestFlight
+        if: ${{ inputs.upload == 'true' }}
+        run: |
+          cat > $RUNNER_TEMP/export.plist <<PL
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>teamID</key><string>${{ secrets.APPLE_TEAM_ID }}</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+          </dict></plist>
+          PL
+          xcodebuild -exportArchive -archivePath $RUNNER_TEMP/App.xcarchive \
+            -exportOptionsPlist $RUNNER_TEMP/export.plist -allowProvisioningUpdates \
+            -authenticationKeyPath ~/private_keys/AuthKey_${{ secrets.ASC_KEY_ID }}.p8 \
+            -authenticationKeyID ${{ secrets.ASC_KEY_ID }} \
+            -authenticationKeyIssuerID ${{ secrets.ASC_ISSUER_ID }}

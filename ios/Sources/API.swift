@@ -1,0 +1,194 @@
+import Foundation
+import Security
+
+// MARK: - Хранение адреса и ключа устройства (Keychain)
+
+enum Keychain {
+    static let service = "ua.pultclaude.app"
+
+    static func set(_ value: String?, for key: String) {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: service,
+                                kSecAttrAccount as String: key]
+        SecItemDelete(q as CFDictionary)
+        guard let value, let data = value.data(using: .utf8) else { return }
+        var add = q
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
+    }
+
+    static func get(_ key: String) -> String? {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: service,
+                                kSecAttrAccount as String: key,
+                                kSecReturnData as String: true,
+                                kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+}
+
+// MARK: - Модели (как отвечает пульт core2)
+
+struct ChatItem: Decodable, Identifiable, Hashable {
+    let id: String
+    var last_sid: String?
+    var title: String?
+    var project: String?
+    var pin: Int?
+    var archive: Int?
+    var last_at: Double?
+    var last_text: String?
+    var last_who: String?
+    var read_at: Double?
+    var state: String?
+    var note: String?
+    var ask: Int?
+}
+
+struct ChatsReply: Decodable {
+    var same: Bool?
+    var items: [ChatItem]?
+    var state: IndexState?
+}
+
+struct IndexState: Decodable { var rev: Int }
+
+struct FeedItem: Decodable, Identifiable, Hashable {
+    let k: String
+    let who: String
+    var at: Double?
+    var text: String?
+    var items: [String]?
+    var count: Int?
+    var mid: Bool?
+    var id: String { k }
+}
+
+struct FeedReply: Decodable {
+    var items: [FeedItem]
+    var older: Bool?
+}
+
+struct Project: Decodable, Identifiable, Hashable {
+    let cwd: String
+    let name: String
+    var id: String { cwd }
+}
+
+struct ProjectsReply: Decodable { var items: [Project] }
+
+struct RunEvent: Decodable {
+    var type: String
+    var sid: String?
+    var state: String?
+    var note: String?
+    var rev: Int?
+    var chat: String?
+}
+
+struct APIError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+// MARK: - Запросы к пульту (сейчас напрямую через Tailscale; потом — через ретранслятор)
+
+final class API {
+    var base: URL
+    var key: String?
+
+    init(base: URL, key: String?) {
+        self.base = base
+        self.key = key
+    }
+
+    static func url(from text: String) -> URL? {
+        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return nil }
+        if !t.contains("://") { t = "https://" + t }
+        return URL(string: t.hasSuffix("/") ? String(t.dropLast()) : t)
+    }
+
+    private func request(_ path: String, method: String = "GET", body: Data? = nil,
+                         ctype: String? = nil, headers: [String: String] = [:]) -> URLRequest {
+        var r = URLRequest(url: URL(string: base.absoluteString + path)!)
+        r.httpMethod = method
+        r.httpBody = body
+        r.timeoutInterval = 60
+        r.cachePolicy = .reloadIgnoringLocalCacheData
+        if let key { r.setValue(key, forHTTPHeaderField: "X-Desk-Key") }
+        if let ctype { r.setValue(ctype, forHTTPHeaderField: "Content-Type") }
+        for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
+        return r
+    }
+
+    private func run<T: Decodable>(_ r: URLRequest) async throws -> T {
+        let (data, resp) = try await URLSession.shared.data(for: r)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if !(200..<300).contains(code) {
+            let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+            throw APIError(message: msg ?? "Ошибка \(code)")
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func get<T: Decodable>(_ path: String) async throws -> T {
+        try await run(request(path))
+    }
+
+    func post<T: Decodable>(_ path: String, _ body: [String: Any]) async throws -> T {
+        let data = try JSONSerialization.data(withJSONObject: body)
+        return try await run(request(path, method: "POST", body: data, ctype: "application/json"))
+    }
+
+    func raw<T: Decodable>(_ path: String, _ data: Data, ctype: String, headers: [String: String] = [:]) async throws -> T {
+        try await run(request(path, method: "POST", body: data, ctype: ctype, headers: headers))
+    }
+
+    /// Поток событий (SSE). Каждая строка «data: …» — одно событие.
+    func events(window: String) -> AsyncThrowingStream<RunEvent, Error> {
+        var r = request("/api/events?w=" + window)
+        r.timeoutInterval = 90
+        let req = r
+        return AsyncThrowingStream { cont in
+            let task = Task {
+                do {
+                    let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+                    guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw APIError(message: "нет доступа") }
+                    for try await line in bytes.lines where line.hasPrefix("data: ") {
+                        if let ev = try? JSONDecoder().decode(RunEvent.self, from: Data(line.dropFirst(6).utf8)) {
+                            cont.yield(ev)
+                        }
+                    }
+                    cont.finish()
+                } catch {
+                    cont.finish(throwing: error)
+                }
+            }
+            cont.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Файл на комп кусками по 4 МБ, как веб-пульт. Возвращает путь на компе.
+    func upload(_ data: Data, name: String) async throws -> String {
+        struct Up: Decodable { var path: String? }
+        let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(24)
+        let chunk = 4 * 1024 * 1024
+        var off = 0
+        var path = ""
+        repeat {
+            let end = min(off + chunk, data.count)
+            let part = data.subdata(in: off..<end)
+            let up: Up = try await raw("/api/upload", part, ctype: "application/octet-stream", headers: [
+                "X-Upload-Id": String(id), "X-Offset": String(off), "X-Last": end >= data.count ? "1" : "0",
+                "X-Name": name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "photo.jpg"])
+            if let p = up.path { path = p }
+            off = end
+        } while off < data.count
+        if path.isEmpty { throw APIError(message: "Файл не сохранился на компе.") }
+        return path
+    }
+}

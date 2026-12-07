@@ -1,0 +1,283 @@
+"""Связка ПК <-> ретранслятор <-> телефон. Пересылает запросы телефона в локальный пульт (core2, 127.0.0.1).
+
+  python -X utf8 link.py qr     — новый QR для привязки телефона (одноразовый, 10 минут)
+  python -X utf8 link.py run    — работать (переподключается сама)
+  python -X utf8 link.py list   — привязанные телефоны;  link.py del <имя|начало ключа> — отвязать
+
+Защита: сквозное шифрование (e2e.py), телефон пускается, только если его ключ привязан через QR.
+Наружу пускаются только общие команды пульта (ALLOW), личные разделы закрыты.
+"""
+import asyncio
+import base64
+import json
+import os
+import secrets
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import websockets
+
+import e2e
+
+HERE = Path(__file__).resolve().parent
+STATE = Path(os.environ.get("PULT_LINK_STATE") or HERE / "link_state.json")
+RELAY = os.environ.get("PULT_RELAY") or "wss://pult-relay.example.workers.dev"
+CORE = os.environ.get("PULT_CORE") or "127.0.0.1:8790"
+KEY_FILE = Path.home() / ".claude" / "remote-control" / "desk_key.dat"
+OTP_TTL = 600
+CHUNK = 600_000          # кусок base64 в одном кадре (предел кадра ретранслятора 1 МиБ)
+
+GET_OK = {"/api/chats", "/api/feed", "/api/projects", "/api/vybor", "/api/limits", "/api/search", "/api/prefs",
+          "/api/screens", "/api/screen", "/api/media", "/api/vybor/img", "/api/settings"}
+POST_OK = {"/api/read", "/api/send", "/api/new", "/api/stop", "/api/edit", "/api/vybor", "/api/prefs",
+           "/api/upload", "/api/voice", "/api/view", "/api/screen/ctrl", "/api/screen/mouse",
+           "/api/screen/key", "/api/screen/text"}
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+# ---------- состояние ----------
+def load():
+    try:
+        return json.loads(STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        st = {"room": secrets.token_urlsafe(16), "pc_key": secrets.token_urlsafe(32),
+              "sk": e2e.b64e(e2e.priv_bytes(e2e.new_key())), "relay": RELAY, "devices": [], "otp": None}
+        save(st)
+        return st
+
+
+def save(st):
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, STATE)
+
+
+def make_qr():
+    st = load()
+    otp = secrets.token_urlsafe(16)
+    st["otp"] = {"v": otp, "until": time.time() + OTP_TTL}
+    save(st)
+    pk = e2e.b64e(e2e.pub_bytes(e2e.load_priv(e2e.b64d(st["sk"]))))
+    name = os.environ.get("COMPUTERNAME", "ПК")
+    import urllib.parse
+    uri = "pult://pair?" + urllib.parse.urlencode({"v": 1, "u": st["relay"], "r": st["room"], "k": pk, "o": otp, "n": name})
+    import qrcode
+    img = qrcode.make(uri, box_size=8, border=2)
+    out = HERE / "pair_qr.png"
+    img.save(out)
+    return uri, out
+
+
+# ---------- запросы к пульту ----------
+def core_key():
+    return KEY_FILE.read_text(encoding="utf-8").strip()
+
+
+def core_req(m, p, body=None, ctype=None, stream=False):
+    req = urllib.request.Request(f"http://{CORE}{p}", data=body, method=m)
+    req.add_header("Host", CORE)
+    req.add_header("X-Desk-Key", core_key())
+    req.add_header("User-Agent", "PultLink iPhone")
+    if ctype:
+        req.add_header("Content-Type", ctype)
+    try:
+        return urllib.request.urlopen(req, timeout=None if stream else 120)
+    except urllib.error.HTTPError as e:
+        return e
+
+
+def allowed(m, p):
+    path = p.split("?", 1)[0]
+    return path in (GET_OK if m == "GET" else POST_OK if m == "POST" else ())
+
+
+# ---------- телефон (одна сессия на sid) ----------
+class Phone:
+    def __init__(self, link, sid):
+        self.link, self.sid = link, sid
+        self.sess = None
+        self.pk = None
+        self.authed = False
+        self.streams = []        # открытые потоки событий (закрыть при уходе)
+
+    async def send(self, obj):
+        await self.link.out(self.sid, self.sess.seal(obj))
+
+    async def on_frame(self, frame):
+        if self.sess is None:
+            return await self.handshake(frame)
+        try:
+            msg = self.sess.open(frame)
+        except Exception:
+            log(f"[{self.sid}] битый кадр — отключаю")
+            return await self.link.kick(self.sid)
+        if not self.authed:
+            return await self.pair(msg)
+        asyncio.create_task(self.handle(msg))
+
+    async def handshake(self, frame):
+        try:
+            hi = json.loads(frame)
+            assert hi.get("t") == "hi" and hi.get("v") == 1
+            pk, pe, pn = e2e.b64d(hi["pk"]), e2e.b64d(hi["e"]), e2e.b64d(hi["n"])
+            assert len(pk) == 32 and len(pe) == 32 and len(pn) == 16
+        except Exception:
+            return await self.link.kick(self.sid)
+        msg, e, n = e2e.hello()
+        await self.link.out(self.sid, json.dumps(msg))
+        self.sess = e2e.Session(self.link.sk, pk, e, pe, pn, n, is_pc=True)
+        self.pk = hi["pk"]
+        dev = self.link.device(self.pk)
+        self.authed = dev is not None
+        await self.send({"t": "ready", "paired": self.authed, "name": dev["name"] if dev else ""})
+        log(f"[{self.sid}] подключился: {dev['name'] if dev else 'новый, ждёт привязки'}")
+
+    async def pair(self, msg):
+        st = load()
+        otp = st.get("otp") or {}
+        ok = (msg.get("t") == "pair" and otp.get("v") and time.time() < otp.get("until", 0)
+              and secrets.compare_digest(str(msg.get("o", "")), otp["v"]))
+        if not ok:
+            await self.send({"t": "pair", "ok": False, "error": "Код устарел — покажи на ПК новый QR."})
+            return await self.link.kick(self.sid)
+        name = str(msg.get("name") or "телефон")[:60]
+        st["otp"] = None
+        st["devices"] = [d for d in st["devices"] if d["pk"] != self.pk] + [{"pk": self.pk, "name": name, "added": int(time.time())}]
+        save(st)
+        self.authed = True
+        log(f"[{self.sid}] привязан новый телефон: {name}")
+        await self.send({"t": "pair", "ok": True})
+
+    async def handle(self, msg):
+        rid, m, p = msg.get("id"), str(msg.get("m", "")), str(msg.get("p", ""))
+        if m == "EVENTS":
+            return self.events(rid, p)
+        if not allowed(m, p):
+            return await self.send({"id": rid, "s": 403, "j": json.dumps({"error": "закрыто"})})
+        body, ctype = None, None
+        if "raw" in msg:
+            body, ctype = base64.b64decode(msg["raw"]), msg.get("ct") or "application/octet-stream"
+        elif "b" in msg:
+            body, ctype = json.dumps(msg["b"], ensure_ascii=False).encode(), "application/json"
+        r = await asyncio.to_thread(core_req, m, p, body, ctype)
+        data, ct = await asyncio.to_thread(r.read), r.headers.get("Content-Type", "")
+        status = getattr(r, "status", None) or r.code
+        if ct.startswith("application/json"):
+            text = data.decode("utf-8", "replace")
+            if len(text) < CHUNK:
+                return await self.send({"id": rid, "s": status, "j": text})
+            data, ct = text.encode(), "application/json"
+        raw = base64.b64encode(data).decode()
+        parts = [raw[i:i + CHUNK] for i in range(0, len(raw), CHUNK)] or [""]
+        for i, part in enumerate(parts):
+            await self.send({"id": rid, "s": status, "ct": ct, "part": i, "of": len(parts), "raw": part})
+
+    def events(self, rid, p):
+        """Поток событий пульта (SSE) — читается в отдельной нити, каждое событие уходит кадром."""
+        loop = asyncio.get_running_loop()
+        w = (p.split("w=", 1)[1] if "w=" in p else "") or self.sid
+
+        def run():
+            try:
+                r = core_req("GET", "/api/events?w=" + w, stream=True)
+                self.streams.append(r)
+                for line in r:
+                    if line.startswith(b"data: "):
+                        ev = line[6:].decode("utf-8", "replace").strip()
+                        asyncio.run_coroutine_threadsafe(self.send({"id": rid, "ev": ev}), loop)
+            except Exception:
+                pass
+            asyncio.run_coroutine_threadsafe(self.send({"id": rid, "end": True}), loop)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def close(self):
+        for r in self.streams:
+            try:
+                r.close()
+            except Exception:
+                pass
+
+
+# ---------- связь с ретранслятором ----------
+class Link:
+    def __init__(self):
+        st = load()
+        self.st = st
+        self.sk = e2e.load_priv(e2e.b64d(st["sk"]))
+        self.ws = None
+        self.phones = {}
+
+    def device(self, pk):
+        return next((d for d in load()["devices"] if d["pk"] == pk), None)
+
+    async def out(self, sid, data):
+        if self.ws:
+            await self.ws.send(json.dumps({"sid": sid, "d": data}))
+
+    async def kick(self, sid):
+        if self.ws:
+            await self.ws.send(json.dumps({"t": "kick", "sid": sid}))
+
+    async def run(self):
+        url = f"{self.st['relay']}/v1/pc/{self.st['room']}"
+        delay = 1
+        while True:
+            try:
+                async with websockets.connect(url, additional_headers={"X-Pc-Key": self.st["pc_key"]},
+                                              max_size=2 ** 21, ping_interval=25) as ws:
+                    self.ws, delay = ws, 1
+                    log("на связи с ретранслятором")
+                    async for raw in ws:
+                        await self.on_relay(json.loads(raw))
+            except Exception as e:
+                log(f"связь оборвалась: {type(e).__name__}: {e}")
+            finally:
+                self.ws = None
+                for ph in self.phones.values():
+                    ph.close()
+                self.phones.clear()
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
+
+    async def on_relay(self, o):
+        t, sid = o.get("t"), o.get("sid")
+        if t == "hello":
+            for s in o.get("phones", []):
+                self.phones[s] = Phone(self, s)
+        elif t == "open":
+            self.phones[sid] = Phone(self, sid)
+        elif t == "close":
+            ph = self.phones.pop(sid, None)
+            if ph:
+                ph.close()
+        elif t == "m" and sid in self.phones:
+            await self.phones[sid].on_frame(o["d"])
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
+    if cmd == "qr":
+        uri, out = make_qr()
+        print(uri)
+        print(out)
+    elif cmd == "list":
+        for d in load()["devices"]:
+            print(d["name"], d["pk"][:10], time.strftime("%d.%m.%Y", time.localtime(d["added"])))
+    elif cmd == "del":
+        st = load()
+        st["devices"] = [d for d in st["devices"] if sys.argv[2] not in (d["name"], d["pk"][:len(sys.argv[2])])]
+        save(st)
+    else:
+        asyncio.run(Link().run())
+
+
+if __name__ == "__main__":
+    main()

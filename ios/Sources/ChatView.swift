@@ -1,0 +1,264 @@
+import AVFoundation
+import PhotosUI
+import SwiftUI
+
+struct ChatView: View {
+    @Environment(Store.self) private var store
+    let chatID: String
+    @State private var feed: [FeedItem] = []
+    @State private var text = ""
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var attached: [String] = []        // пути файлов на компе
+    @State private var uploading = 0
+    @State private var sending = false
+    @State private var error: String?
+    @State private var recorder = VoiceRecorder()
+
+    private var chat: ChatItem? { store.chats.first { $0.id == chatID } }
+    private var status: Store.Status { chat.map { store.status($0) } ?? .free }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(feed) { m in MessageView(m: m) { pick in Task { await send(pick) } } }
+                        if status == .working {
+                            Text("Claude работает…").font(.footnote).foregroundStyle(Color.pBlue).padding(.horizontal, 14)
+                        }
+                        Color.clear.frame(height: 1).id("end")
+                    }
+                    .padding(.vertical, 12)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: feed.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+            }
+            if let error {
+                Text(error).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal).padding(.top, 6)
+            }
+            inputBar
+        }
+        .background(Color.pBg)
+        .navigationTitle(chat?.title ?? "Чат")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(chat?.title ?? "Чат").font(.headline).lineLimit(1)
+                    StatusBadge(status: status)
+                }
+            }
+        }
+        .task { await load() }
+        .onChange(of: store.feedTick) { _, _ in Task { await load() } }
+        .onChange(of: photos) { _, items in Task { await attach(items) } }
+    }
+
+    private var inputBar: some View {
+        VStack(spacing: 6) {
+            if !attached.isEmpty || uploading > 0 {
+                HStack {
+                    Image(systemName: "paperclip")
+                    Text(uploading > 0 ? "загружаю фото…" : "фото: \(attached.count)")
+                    Spacer()
+                    if uploading == 0 { Button("Убрать") { attached = [] } }
+                }
+                .font(.footnote).foregroundStyle(Color.pFog).padding(.horizontal, 14)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                PhotosPicker(selection: $photos, maxSelectionCount: 5, matching: .images) {
+                    Image(systemName: "photo").font(.title3).frame(width: 34, height: 38)
+                }
+                TextField(recorder.on ? "Говори…" : "Сообщение", text: $text, axis: .vertical)
+                    .lineLimit(1...6)
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 18))
+                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.pLine))
+                if status == .working && text.isEmpty {
+                    Button { Task { await stop() } } label: {
+                        Image(systemName: "stop.circle.fill").font(.title).foregroundStyle(Color.pCoral)
+                    }
+                } else if text.isEmpty && attached.isEmpty {
+                    Button { Task { await voice() } } label: {
+                        Image(systemName: recorder.on ? "stop.circle.fill" : "mic.circle.fill").font(.title)
+                            .foregroundStyle(recorder.on ? Color.pCoral : Color.pBlue)
+                    }
+                } else {
+                    Button { Task { await send(nil) } } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.title)
+                    }
+                    .disabled(sending || uploading > 0)
+                }
+            }
+            .padding(.horizontal, 10)
+        }
+        .padding(.vertical, 8)
+        .background(Color.pPanel.opacity(0.9))
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    // MARK: действия
+
+    private func load() async {
+        if store.demo { feed = Demo.feed; return }
+        do {
+            let r: FeedReply = try await store.api.get("/api/feed?chat=\(chatID)&n=60")
+            feed = r.items
+            if let last = r.items.last(where: { $0.who != "tool" }), let at = last.at { store.markRead(chatID, at: at) }
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func send(_ choice: String?) async {
+        var body = (choice ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
+        if choice == nil && !attached.isEmpty {
+            body = (body.isEmpty ? "Посмотри файлы." : body) + "\n\nФайлы (лежат на компе, посмотри их):\n" + attached.joined(separator: "\n")
+        }
+        guard !body.isEmpty else { return }
+        sending = true
+        defer { sending = false }
+        do {
+            struct R: Decodable { var state: String? }
+            let _: R = try await store.api.post("/api/send", ["chat": chatID, "text": body, "cid": UUID().uuidString])
+            if choice == nil { text = ""; attached = [] }
+            error = nil
+            feed.append(FeedItem(k: "local.\(feed.count)", who: "me", at: Date().timeIntervalSince1970, text: body))
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func stop() async {
+        do {
+            struct R: Decodable { var pend: String? }
+            let r: R = try await store.api.post("/api/stop", ["chat": chatID])
+            if let p = r.pend, !p.isEmpty, text.isEmpty { text = p }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func attach(_ items: [PhotosPickerItem]) async {
+        guard !items.isEmpty else { return }
+        photos = []
+        uploading += items.count
+        for it in items {
+            defer { uploading -= 1 }
+            guard let data = try? await it.loadTransferable(type: Data.self) else { continue }
+            let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) ?? data
+            do {
+                attached.append(try await store.api.upload(jpeg, name: "photo_\(Int(Date().timeIntervalSince1970)).jpg"))
+            } catch {
+                self.error = "Фото не загрузилось: " + error.localizedDescription
+            }
+        }
+    }
+
+    private func voice() async {
+        if !recorder.on {
+            error = recorder.start()
+            return
+        }
+        guard let data = recorder.stop() else { return }
+        do {
+            struct R: Decodable { var text: String? }
+            let r: R = try await store.api.raw("/api/voice", data, ctype: "audio/mp4")
+            text = (text.isEmpty ? "" : text + " ") + (r.text ?? "")
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Сообщение
+
+struct MessageView: View {
+    let m: FeedItem
+    let onPick: (String) -> Void
+
+    var body: some View {
+        if m.who == "tool" {
+            let items = m.items ?? []
+            Text(items.last.map { "⋯ " + $0 } ?? "действия")
+                .font(.caption).foregroundStyle(Color.pDim).lineLimit(1)
+                .padding(.horizontal, 14)
+        } else {
+            let parsed = Choices.parse(m.text ?? "")
+            VStack(alignment: m.who == "me" ? .trailing : .leading, spacing: 8) {
+                Text(markdown(parsed.text))
+                    .textSelection(.enabled)
+                    .foregroundStyle(Color.pText)
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .background(m.who == "me" ? Color.pBlueSoft : Color.pPanel)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(m.who == "me" ? Color.clear : Color.pLine))
+                if let c = parsed.choices {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !c.q.isEmpty { Text(c.q).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pFog) }
+                        ForEach(c.options, id: \.self) { o in
+                            Button(o) { onPick(o) }.buttonStyle(.bordered)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: m.who == "me" ? .trailing : .leading)
+            .padding(.horizontal, 12)
+        }
+    }
+
+    private func markdown(_ s: String) -> AttributedString {
+        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    }
+}
+
+/// Блок ```choices {...}``` в ответе Claude — показываем кнопками.
+struct Choices {
+    let q: String
+    let options: [String]
+
+    static func parse(_ text: String) -> (text: String, choices: Choices?) {
+        guard let r = text.range(of: "```choices") else { return (text, nil) }
+        let rest = text[r.upperBound...]
+        guard let end = rest.range(of: "```") else { return (text, nil) }
+        let json = rest[..<end.lowerBound]
+        var clean = text
+        clean.removeSubrange(r.lowerBound..<end.upperBound)
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+              let opts = obj["options"] as? [String], !opts.isEmpty else { return (text, nil) }
+        return (clean.trimmingCharacters(in: .whitespacesAndNewlines), Choices(q: obj["q"] as? String ?? "", options: opts))
+    }
+}
+
+// MARK: - Голос
+
+@Observable
+final class VoiceRecorder {
+    var on = false
+    private var rec: AVAudioRecorder?
+    private let url = FileManager.default.temporaryDirectory.appendingPathComponent("voice.m4a")
+
+    func start() -> String? {
+        let s = AVAudioSession.sharedInstance()
+        do {
+            try s.setCategory(.record, mode: .default)
+            try s.setActive(true)
+            rec = try AVAudioRecorder(url: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000,
+                                                           AVNumberOfChannelsKey: 1])
+            guard rec?.record() == true else { return "Нет доступа к микрофону." }
+            on = true
+            return nil
+        } catch {
+            return "Микрофон: " + error.localizedDescription
+        }
+    }
+
+    func stop() -> Data? {
+        rec?.stop()
+        on = false
+        try? AVAudioSession.sharedInstance().setActive(false)
+        defer { try? FileManager.default.removeItem(at: url) }
+        return try? Data(contentsOf: url)
+    }
+}

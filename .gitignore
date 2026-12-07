@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+*.xcodeproj/
+pc/*.json
+pc/*.png
+__pycache__/
+.dev.vars
+ЗАДАНИЕ.md
+ПЛАН.md

@@ -1,0 +1,143 @@
+import Foundation
+import Observation
+import UIKit
+
+/// Всё состояние приложения: вход, список чатов, живые состояния из потока событий.
+@MainActor @Observable
+final class Store {
+    var address: String = UserDefaults.standard.string(forKey: "address") ?? ""
+    var paired: Bool
+    var chats: [ChatItem] = []
+    var run: [String: String] = [:]          // sid -> working / queued / waiting_user / error
+    var online = false
+    var feedTick = 0                         // растёт, когда в каком-то чате что-то закончилось — лента дочитывается
+    var lastError: String?
+    let demo = CommandLine.arguments.contains("-demo")   // показ без компа: для скриншотов сборки
+
+    private(set) var api: API
+    private var rev = -1
+    private var stream: Task<Void, Never>?
+    private let window = "ios" + String(UUID().uuidString.prefix(8))
+
+    init() {
+        let key = Keychain.get("deviceKey")
+        let base = API.url(from: UserDefaults.standard.string(forKey: "address") ?? "") ?? URL(string: "https://localhost")!
+        api = API(base: base, key: key)
+        paired = key != nil
+        if demo { paired = true; chats = Demo.chats; run = ["s1": "working"] }
+    }
+
+    // MARK: вход по коду (первая версия: код приходит в Telegram владельца ПК)
+
+    func pairStart() async throws {
+        guard let url = API.url(from: address) else { throw APIError(message: "Впиши адрес компа.") }
+        UserDefaults.standard.set(address, forKey: "address")
+        api = API(base: url, key: nil)
+        struct Ok: Decodable { var ok: Bool? }
+        let _: Ok = try await api.post("/api/pair/start", ["name": UIDevice.current.name + " (приложение)"])
+    }
+
+    func pairFinish(code: String) async throws {
+        struct Reply: Decodable { var key: String? }
+        let r: Reply = try await api.post("/api/pair/finish", ["code": code, "name": UIDevice.current.name + " (приложение)"])
+        guard let key = r.key else { throw APIError(message: "Комп не выдал ключ.") }
+        Keychain.set(key, for: "deviceKey")
+        api.key = key
+        paired = true
+        start()
+    }
+
+    func logout() {
+        Keychain.set(nil, for: "deviceKey")
+        stream?.cancel()
+        api.key = nil
+        paired = false
+        chats = []
+    }
+
+    // MARK: живая связь
+
+    func start() {
+        guard paired, stream == nil, !demo else { return }
+        stream = Task { [weak self] in
+            var delay: UInt64 = 1
+            while !Task.isCancelled {
+                guard let self else { return }
+                do {
+                    for try await ev in self.api.events(window: self.window) {
+                        self.online = true
+                        delay = 1
+                        await self.handle(ev)
+                    }
+                } catch {
+                    if (error as? APIError)?.message == "нет доступа" { self.logout(); return }
+                }
+                self.online = false
+                try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+                delay = min(delay * 2, 30)
+            }
+        }
+    }
+
+    func stopStream() {
+        stream?.cancel()
+        stream = nil
+        online = false
+    }
+
+    private func handle(_ ev: RunEvent) async {
+        switch ev.type {
+        case "hello":
+            if ev.rev != rev { await loadChats() }
+        case "run":
+            guard let sid = ev.sid else { return }
+            if ev.state == "idle" { run[sid] = nil } else { run[sid] = ev.state }
+            if ev.state == "idle" || ev.state == "error" || ev.state == "waiting_user" { feedTick += 1 }
+        case "chats":
+            await loadChats()
+            feedTick += 1
+        default:
+            break
+        }
+    }
+
+    func loadChats() async {
+        if demo { return }
+        do {
+            let r: ChatsReply = try await api.get("/api/chats")
+            if let items = r.items {
+                chats = items.filter { ($0.archive ?? 0) == 0 }
+                    .sorted { (($0.pin ?? 0), $0.last_at ?? 0) > (($1.pin ?? 0), $1.last_at ?? 0) }
+            }
+            if let s = r.state { rev = s.rev }
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    // MARK: состояние чата для списка
+
+    enum Status { case working, queued, waiting, error, free }
+
+    func status(_ c: ChatItem) -> Status {
+        let s = run[c.last_sid ?? c.id] ?? c.state ?? ""
+        switch s {
+        case "working", "sending": return .working
+        case "queued": return .queued
+        case "waiting_user": return .waiting
+        case "error": return .error
+        default: return .free
+        }
+    }
+
+    func unread(_ c: ChatItem) -> Bool {
+        c.last_who == "claude" && (c.read_at ?? 0) < (c.last_at ?? 0)
+    }
+
+    func markRead(_ chat: String, at: Double) {
+        if demo { return }
+        Task { struct Ok: Decodable { var ok: Bool? }; let _: Ok? = try? await api.post("/api/read", ["chat": chat, "at": at]) }
+        if let i = chats.firstIndex(where: { $0.id == chat }) { chats[i].read_at = at }
+    }
+}
