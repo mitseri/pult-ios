@@ -22,7 +22,7 @@ extension View {
     }
 }
 
-private struct GlassBG<S: Shape>: ViewModifier {
+private struct GlassBG<S: InsettableShape>: ViewModifier {
     let shape: S
     let tint: Color?
     let interactive: Bool
