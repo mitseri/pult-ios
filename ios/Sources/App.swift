@@ -36,6 +36,7 @@ struct PultApp: App {
     @Environment(\.scenePhase) private var phase
     @AppStorage("theme") private var theme = "system"   // system / light / dark
     @AppStorage("introSeen") private var introSeen = false   // презентация первого запуска показана
+    @State private var splash = !CommandLine.arguments.contains("-demo")   // заставка при запуске
 
     var body: some Scene {
         WindowGroup {
@@ -68,6 +69,11 @@ struct PultApp: App {
             .task { await subs.refresh() }
             .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
             .tint(.pBlue)
+            .overlay { if splash { SplashView().transition(.opacity) } }
+            .task {
+                try? await Task.sleep(for: .seconds(1.2))
+                withAnimation(.easeOut(duration: 0.45)) { splash = false }
+            }
             .onAppear { let a = CommandLine.arguments; if a.contains("-demo") { theme = a.contains("-dark") ? "dark" : "light" } }
             .onChange(of: PushHub.shared.token) { _, t in if let t { Task { await store.sendPushToken(t) } } }
             .onChange(of: phase) { _, p in
@@ -209,5 +215,23 @@ struct PairView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+// Заставка: фото «лава» (Unsplash, 4ZFeOnVwoek) + значок и название.
+struct SplashView: View {
+    var body: some View {
+        Color("LaunchBg")
+            .overlay { Image("SplashBg").resizable().scaledToFill() }
+            .clipped()
+            .overlay {
+            VStack(spacing: 14) {
+                Image("AppLogo").resizable().frame(width: 112, height: 112)
+                    .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
+                Text("Пульт").font(.system(size: 30, weight: .semibold)).foregroundStyle(.white)
+                Text("ИИ-чаты с компьютера").font(.subheadline).foregroundStyle(.white.opacity(0.65))
+            }
+            }
+            .ignoresSafeArea()
     }
 }

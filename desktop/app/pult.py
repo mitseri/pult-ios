@@ -139,6 +139,12 @@ class Window:
         import link
         self.tk, self.link = tk, link
         self.root = r = tk.Tk()
+        try:
+            import logo
+            self._logo = tk.PhotoImage(data=logo.PNG)
+            r.iconphoto(True, self._logo)
+        except tk.TclError:
+            pass
         r.title("Пульт")
         r.configure(bg=BG)
         r.resizable(False, False)

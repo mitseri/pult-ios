@@ -38,7 +38,7 @@ header{position:sticky;top:14px;z-index:10;margin-top:14px}
 header .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 12px 10px 22px;
   background:rgba(14,19,23,.55);border:1px solid var(--edge);border-radius:999px;backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);max-width:1112px}
 .logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em}
-.logo b{width:26px;height:26px;border-radius:8px;background:linear-gradient(145deg,rgba(255,255,255,.9),rgba(255,255,255,.35));box-shadow:inset 0 0 0 1px rgba(255,255,255,.5)}
+.logo b{width:28px;height:28px;border-radius:8px;background:url(img/icon.png) center/cover}
 nav{display:flex;gap:4px;font-size:15px}
 nav a{padding:8px 14px;border-radius:999px;color:var(--fog);transition:.2s}
 nav a:hover{color:var(--text);background:var(--glass2)}
