@@ -158,3 +158,4 @@ footer a:hover{color:var(--text)}
 .faq summary:after{content:"+";color:var(--fog);font-weight:400;transition:transform .3s}
 .faq[open] summary:after{transform:rotate(45deg)}
 .faq p{padding:0 18px 14px;color:var(--fog);margin:0}
+.gsteps p+p{margin-top:8px}code.cmd{display:inline-block;margin-top:6px;padding:6px 10px;border-radius:10px;background:rgba(0,0,0,.35);border:1px solid var(--edge);font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;color:var(--text);user-select:all;word-break:break-all}

@@ -17,7 +17,8 @@ if getattr(sys, "frozen", False) and len(sys.argv) > 1 and sys.argv[1] == "--run
     runner.main()
     sys.exit(0)
 
-from paths import DATA, MAC, PORT, WIN, claude_path  # noqa: E402
+from paths import DATA, MAC, PORT, WIN  # noqa: E402
+import steps  # noqa: E402
 
 if sys.stdout is None:                      # окно без консоли: печать — в файл
     _lf = DATA / "pult.log"
@@ -28,6 +29,7 @@ if sys.stdout is None:                      # окно без консоли: п
 SHOW_PORT = PORT + 2                         # второй запуск стучится сюда, чтобы показать окно
 APP_ID = "ua.pultclaude.desktop"
 FIRST = DATA / "autostart_asked"           # автозапуск включаем сами только в первый раз
+SKIP = DATA / "access_skipped"            # на Mac разрешения экрана можно дать позже
 
 
 # ---------- один экземпляр ----------
@@ -151,13 +153,17 @@ class Window:
         self.status = tk.Label(r, text="", font=self.f["s"], bg=BG, fg=MUTED, justify="left", wraplength=330)
         self.status.pack(anchor="w", **pad)
 
-        tk.Frame(r, height=1, bg=LINE).pack(fill="x", pady=14, **pad)
-        tk.Label(r, text="Отсканируй камерой iPhone или введи код\nв приложении «Пульт»:", font=self.f["t"],
-                 bg=BG, fg=FG, justify="left").pack(anchor="w", **pad)
-        self.qr = tk.Label(r, bg=BG)
+        self.steps = tk.Frame(r, bg=BG)
+        self.steps.pack(fill="x", pady=(14, 0), **pad)
+
+        self.qrbox = tk.Frame(r, bg=BG)
+        self.qrhint = tk.Label(self.qrbox, text="", font=self.f["t"], bg=BG, fg=FG, justify="left", wraplength=330)
+        self.qrhint.pack(anchor="w")
+        self.qr = tk.Label(self.qrbox, bg=BG)
         self.qr.pack(pady=(10, 0))
-        tk.Button(r, text="Новый код", font=self.f["t"], command=self.new_qr, relief="flat", bg="#f2f2f7", fg=FG,
-                  activebackground=LINE, padx=14, pady=4, borderwidth=0).pack(pady=(6, 0))
+        tk.Button(self.qrbox, text="Новый код", font=self.f["t"], command=self.new_qr, relief="flat", bg="#f2f2f7",
+                  fg=FG, activebackground=LINE, padx=14, pady=4, borderwidth=0).pack(pady=(6, 0))
+        self.qrbox.pack(fill="x", pady=(14, 0), **pad)
 
         tk.Frame(r, height=1, bg=LINE).pack(fill="x", pady=14, **pad)
         self.auto = tk.BooleanVar(value=autostart_get())
@@ -227,14 +233,71 @@ class Window:
         self.link.save(st)
         self.refresh(once=True)
 
+    def skip_access(self):
+        SKIP.write_text("1")
+        self.refresh(once=True)
+
+    def draw_steps(self, devs):
+        """Шаги мастера: готовые с галочкой, текущий раскрыт с кнопкой, следующие серые."""
+        tk = self.tk
+        plan = steps.plan(devs, SKIP.exists())
+        cur = next((i for i, st in enumerate(plan) if not st[2]), None)
+        sig = [st[2] for st in plan] + [cur]
+        if sig == getattr(self, "_sig", None):
+            return cur
+        self._sig = sig
+        for w in self.steps.winfo_children():
+            w.destroy()
+        if cur is None:
+            self.status.configure(text="Всё готово. Окно можно закрыть — программа работает в фоне.")
+        else:
+            self.status.configure(text=f"Настройка: шаг {cur + 1} из {len(plan)}. Программа сама проверит каждый шаг.")
+        for i, (key, title, done, hint, btn, act) in enumerate(plan):
+            row = tk.Frame(self.steps, bg=BG)
+            row.pack(fill="x", pady=3)
+            on = i == cur
+            mark = "✓" if done else str(i + 1)
+            tk.Label(row, text=mark, width=2, font=self.f["t"], bg=ACCENT if (on or done) else LINE,
+                     fg="#fff" if (on or done) else MUTED).pack(side="left", anchor="n")
+            col = tk.Frame(row, bg=BG)
+            col.pack(side="left", fill="x", padx=(10, 0))
+            tk.Label(col, text=title, font=self.f["t"] if not on else (self.f["t"][0], 12, "bold"), bg=BG,
+                     fg=FG if (on or done) else MUTED).pack(anchor="w")
+            if on and cur is not None:
+                tk.Label(col, text=hint, font=self.f["s"], bg=BG, fg=MUTED, justify="left",
+                         wraplength=290).pack(anchor="w", pady=(2, 0))
+                bar = tk.Frame(col, bg=BG)
+                bar.pack(anchor="w", pady=(6, 2))
+                if btn:
+                    tk.Button(bar, text=btn, font=self.f["t"], command=act, relief="flat", bg=ACCENT, fg="#fff",
+                              activebackground="#0060df", activeforeground="#fff", padx=14, pady=4,
+                              borderwidth=0).pack(side="left")
+                if key == "access":
+                    tk.Button(bar, text="Позже", font=self.f["s"], command=self.skip_access, relief="flat", bg=BG,
+                              fg=MUTED, activebackground=BG, borderwidth=0).pack(side="left", padx=(10, 0))
+                if key in ("install", "login"):
+                    tk.Button(bar, text="Инструкция", font=self.f["s"], command=lambda: steps.open_url(steps.GUIDE),
+                              relief="flat", bg=BG, fg=ACCENT, activebackground=BG,
+                              borderwidth=0).pack(side="left", padx=(10, 0))
+        phone = cur is None or plan[cur][0] == "phone"
+        if phone:
+            if cur is None:
+                self.qrhint.configure(text="Добавить ещё iPhone — отсканируй QR или введи код:")
+                self.qrhint.pack(anchor="w", before=self.qr)
+            else:
+                self.qrhint.pack_forget()      # подсказка уже есть в самом шаге
+            self.qrbox.pack(fill="x", pady=(14, 0), padx=24, after=self.steps)
+        else:
+            self.qrbox.pack_forget()
+        return cur
+
     def refresh(self, once=False):
         tk = self.tk
-        if not claude_path():
-            text = "Не найден Claude Code. Установи его с claude.com/download и запусти этот «Пульт» снова."
-        else:
-            text = "Работает. Окно можно закрыть — программа останется в фоне."
-        self.status.configure(text=text)
         devs = self.link.load().get("devices", [])
+        try:
+            self.draw_steps(devs)
+        except Exception as e:                    # мастер не должен ронять окно
+            self.status.configure(text=f"Проверка шагов: {type(e).__name__}")
         key = [d["pk"] for d in devs]
         if key != getattr(self, "_shown", None):
             self._shown = key
@@ -250,7 +313,7 @@ class Window:
                           activebackground=BG, borderwidth=0,
                           command=lambda pk=d["pk"]: self.unpair(pk)).pack(side="right")
         if not once:
-            self.root.after(3000, self.refresh)
+            self.root.after(2000, self.refresh)
 
 
 def main():
