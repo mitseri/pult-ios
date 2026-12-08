@@ -52,6 +52,9 @@ jobs:
           shot 14_access -demo -tiles -dark -chat -access
           shot 15_rules -demo -tiles -dark -rules
           shot 16_new -demo -tiles -dark -new
+          shot 27_notify -demo -tiles -dark -notify
+          shot 28_invite -demo -tiles -dark -invite
+          shot 29_invite_light -demo -tiles -invite
           shot 17_paywall -demo -dark -paywall
           shot 18_tiles_bigfont -demo -tiles -dark -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
           shot 19_chat_bigfont -demo -tiles -dark -chat -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL

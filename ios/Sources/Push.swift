@@ -27,8 +27,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // Кнопки в уведомлении: ответить текстом или «Продолжай» одним нажатием.
         let reply = UNTextInputNotificationAction(identifier: "reply", title: "Ответить", options: [.foreground],
                                                   textInputButtonTitle: "Отправить", textInputPlaceholder: "Задача для Claude")
-        let go = UNNotificationAction(identifier: "go", title: "Продолжай", options: [.foreground])
-        c.setNotificationCategories([UNNotificationCategory(identifier: "CHAT", actions: [reply, go], intentIdentifiers: [])])
+        let go = UNNotificationAction(identifier: "go", title: "Продолжай", options: [.foreground],
+                                      icon: UNNotificationActionIcon(systemImageName: "arrow.right.circle"))
+        let explain = UNNotificationAction(identifier: "explain", title: "Объясни проще", options: [.foreground],
+                                           icon: UNNotificationActionIcon(systemImageName: "lightbulb"))
+        let vybor = UNNotificationAction(identifier: "vybor", title: "Открыть выбор", options: [.foreground],
+                                         icon: UNNotificationActionIcon(systemImageName: "hand.tap"))
+        c.setNotificationCategories([
+            UNNotificationCategory(identifier: "CHAT", actions: [reply, go, explain], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "VYBOR", actions: [vybor, reply], intentIdentifiers: []),
+        ])
         return true
     }
 
@@ -47,8 +55,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
         let chat = r.notification.request.content.userInfo["chat"] as? String
-        let text: String? = r.actionIdentifier == "go" ? "Продолжай"
-            : r.actionIdentifier == "reply" ? (r as? UNTextInputNotificationResponse)?.userText : nil
+        let text: String? = switch r.actionIdentifier {
+        case "go": "Продолжай"
+        case "explain": "Объясни проще, разжуй по шагам: что сделано, зачем и что это значит для меня. Без жаргона."
+        case "reply": (r as? UNTextInputNotificationResponse)?.userText
+        default: nil
+        }
         Task { @MainActor in
             if let chat, !chat.isEmpty {
                 if let text { PushHub.shared.replyChat = chat; PushHub.shared.replyText = text }

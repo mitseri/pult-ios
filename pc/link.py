@@ -50,6 +50,27 @@ def log(*a):
 
 
 # ---------- состояние ----------
+def clean_opts(o):
+    """Настройки уведомлений телефона: какие события, текст ответа, тихие часы (минуты от полуночи, сдвиг пояса)."""
+    r = {k: bool(o[k]) for k in ("done", "error", "choice", "preview") if k in o}
+    q = o.get("quiet")
+    if isinstance(q, list) and len(q) == 2 and all(isinstance(x, int) and 0 <= x < 1440 for x in q):
+        r["quiet"] = q
+    tz = o.get("tz")
+    if isinstance(tz, int) and -50400 <= tz <= 50400:
+        r["tz"] = tz
+    return r
+
+
+def in_quiet(o):
+    q = o.get("quiet")
+    if not q:
+        return False
+    now = int((time.time() + o.get("tz", 0)) // 60 % 1440)
+    a, b = q
+    return a <= now < b if a <= b else now >= a or now < b
+
+
 def load():
     try:
         return json.loads(STATE.read_text(encoding="utf-8"))
@@ -232,6 +253,8 @@ class Phone:
                 for d in st["devices"]:
                     if d["pk"] == self.pk:
                         d["push"] = tok if b.get("on", True) else None
+                        if isinstance(b.get("opts"), dict):
+                            d["opts"] = clean_opts(b["opts"])
                 save(st)
                 log(f"[{self.sid}] push-токен {'сохранён' if b.get('on', True) else 'выключен'}")
             return await self.send({"id": rid, "s": 200 if ok else 400, "j": json.dumps({"ok": ok})})
@@ -341,9 +364,10 @@ class Link:
             time.sleep(5)
 
     async def notify(self, sid, state, note):
-        toks = [d["push"] for d in load()["devices"] if d.get("push")]
-        if not toks or not self.ws:
+        devs = [d for d in load()["devices"] if d.get("push")]
+        if not devs or not self.ws:
             return
+        await asyncio.sleep(1.5)                    # пусть индекс дочитает последний ответ
         chat = None
         try:
             r = await asyncio.to_thread(core_req, "GET", "/api/chats")
@@ -351,11 +375,38 @@ class Link:
             chat = next((c for c in items if c.get("last_sid") == sid), None)
         except Exception:
             pass
-        title = ((chat or {}).get("title") or "Чат")[:80]
-        body = {"idle": "Готово — ответ ждёт тебя", "error": "Ошибка: " + note[:120] if note else "Ошибка",
-                "waiting_user": "Ждёт твоего решения"}[state]
-        await self.ws.send(json.dumps({"t": "push", "tok": toks, "title": title, "body": body,
-                                       "chat": (chat or {}).get("id", "")}, ensure_ascii=False))
+        chat = chat or {}
+        title = (chat.get("title") or "Чат")[:80]
+        ask = {}
+        try:
+            ask = json.loads(chat.get("ask") or "{}")
+        except ValueError:
+            pass
+        kind = {"idle": "done", "error": "error", "waiting_user": "choice"}[state]
+        cat, plain = "CHAT", ""
+        if state == "error":
+            plain = "Ошибка: " + note[:160] if note else "Ошибка"
+        elif ask.get("pages"):
+            kind, cat = "choice", "VYBOR"
+            plain = "Нужен твой выбор: " + (ask["pages"][0].get("title") or "страница выбора")
+        elif ask.get("list"):
+            kind = "choice"
+            q = ask["list"][0]
+            plain = (q.get("q") or "Нужен твой выбор") + " — " + " / ".join(q.get("options", [])[:4])
+        elif chat.get("last_who") == "claude" and chat.get("last_text"):
+            plain = chat["last_text"].split("```")[0].strip()
+        template = {"done": "Готово — ответ ждёт тебя", "error": "Ошибка", "choice": "Ждёт твоего решения"}[kind]
+        groups = {}
+        for d in devs:
+            o = d.get("opts") or {}
+            if o.get(kind) is False:
+                continue
+            body = (plain or template) if o.get("preview", True) else template
+            quiet = in_quiet(o)
+            groups.setdefault((body, quiet), []).append(d["push"])
+        for (body, quiet), toks in groups.items():
+            await self.ws.send(json.dumps({"t": "push", "tok": toks, "title": title, "body": body[:200],
+                                           "chat": chat.get("id", ""), "cat": cat, "quiet": quiet}, ensure_ascii=False))
 
     def push_result(self, o):
         if o.get("gone"):

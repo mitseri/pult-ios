@@ -40,9 +40,12 @@ final class Subs {
         guard let product else { error = "Подписка пока недоступна. Попробуй позже."; return }
         busy = true; defer { busy = false }
         do {
-            switch try await product.purchase() {
+            switch try await product.purchase(options: [.appAccountToken(Referral.uid)]) {
             case .success(let r):
-                if case .verified(let t) = r { await t.finish() }
+                if case .verified(let t) = r {
+                    await t.finish()
+                    await Referral.shared.notePurchase(t.originalID)
+                }
                 await refresh()
             case .pending: error = "Покупка ждёт подтверждения."
             default: break
@@ -105,6 +108,13 @@ struct PaywallView: View {
 
                     if let e = subs.error { Text(e).font(.footnote).foregroundStyle(Color.pCoral) }
 
+                    NavigationLink { InviteView() } label: {
+                        Label("Есть код друга? Скидка 50%", systemImage: "gift")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Color.pAmber)
+                            .frame(maxWidth: .infinity).frame(height: 44).pGlass(12)
+                    }
+                    .buttonStyle(GlassPress())
+
                     HStack(spacing: 18) {
                         Button("Восстановить") { Task { await subs.restore() } }
                         Link("Условия", destination: Subs.terms)
@@ -116,6 +126,7 @@ struct PaywallView: View {
             .padding(.horizontal, 20).padding(.bottom, 30)
         }
         .background { GlassBackdrop() }
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     private func row(_ icon: String, _ title: String, _ sub: String) -> some View {

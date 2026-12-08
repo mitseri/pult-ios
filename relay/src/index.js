@@ -41,6 +41,7 @@ export default {
     const u = new URL(req.url);
     if (u.pathname === "/" || u.pathname === "/health") return new Response("ok");
     // Вход по короткому коду: ПК кладёт зашифрованную ссылку сопряжения под хэшем кода, телефон забирает один раз.
+    if (u.pathname.startsWith("/v1/ref/")) return env.REFS.get(env.REFS.idFromName("ref")).fetch(req);
     const c = u.pathname.match(/^\/v1\/code\/([0-9a-f]{64})$/);
     if (c) {
       if (req.method !== "GET" && req.method !== "PUT") return new Response("method", { status: 405 });
@@ -114,7 +115,11 @@ export class Room extends DurableObject {
     const title = String(o.title || "Пульт").slice(0, 100);
     const body = String(o.body || "").slice(0, 200);
     const chat = String(o.chat || "").slice(0, 100);
-    const payload = JSON.stringify({ aps: { alert: { title, body }, sound: "default", "thread-id": chat || "pult", category: chat ? "CHAT" : undefined }, chat });
+    const cat = o.cat === "VYBOR" ? "VYBOR" : "CHAT";
+    const aps = { alert: { title, body }, "thread-id": chat || "pult", category: chat ? cat : undefined };
+    if (o.quiet) aps["interruption-level"] = "passive";      // тихие часы: в центр уведомлений без звука
+    else aps.sound = "default";
+    const payload = JSON.stringify({ aps, chat });
     const jwt = await apnsJwt(env);
     const gone = [], err = [];
     await Promise.all(toks.map(async (tok) => {
@@ -181,5 +186,137 @@ export class Room extends DurableObject {
 
   async webSocketError(ws) {
     return this.webSocketClose(ws);
+  }
+}
+
+// ---------- Код друга ----------
+// Друг вводит код пригласившего → получает код скидки 50% (Offer Code из App Store Connect, пул загружает админ).
+// Пригласивший получает такой же код, когда друг реально оплатил подписку (проверка через App Store Server API).
+const UID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const REF_ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const BUNDLE = "ua.pultclaude.app";
+const PRODUCT = "ua.pultclaude.pro.monthly";
+
+let iapJwtCache = { t: 0, v: "" };
+async function iapJwt(env) {
+  const now = Math.floor(Date.now() / 1000);
+  if (iapJwtCache.v && now - iapJwtCache.t < 1500) return iapJwtCache.v;
+  const b64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const enc = (o) => b64u(new TextEncoder().encode(JSON.stringify(o)));
+  const der = Uint8Array.from(atob(env.IAP_P8.replace(/-----[^-]+-----|\s/g, "")), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const head = enc({ alg: "ES256", kid: env.IAP_KEY_ID, typ: "JWT" }) +
+    "." + enc({ iss: env.IAP_ISSUER, iat: now, exp: now + 1800, aud: "appstoreconnect-v1", bid: BUNDLE });
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(head));
+  iapJwtCache = { t: now, v: head + "." + b64u(sig) };
+  return iapJwtCache.v;
+}
+
+// Сделка у Apple: сначала боевой сервер, потом песочница (TestFlight).
+async function appleTx(env, tx) {
+  const jwt = await iapJwt(env);
+  for (const host of ["api.storekit.itunes.apple.com", "api.storekit-sandbox.itunes.apple.com"]) {
+    const r = await fetch(`https://${host}/inApps/v1/transactions/${tx}`, { headers: { authorization: "Bearer " + jwt } });
+    if (r.status === 404) continue;
+    if (!r.ok) throw new Error("apple " + r.status);
+    const jws = (await r.json()).signedTransactionInfo || "";
+    const p = jws.split(".")[1] || "";
+    return JSON.parse(atob(p.replace(/-/g, "+").replace(/_/g, "/")));
+  }
+  return null;
+}
+
+function json(o, status = 200) {
+  return new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+}
+
+export class Ref extends DurableObject {
+  async fetch(req) {
+    const u = new URL(req.url);
+    if (req.method !== "POST") return json({ error: "method" }, 405);
+    let b;
+    try { b = await req.json(); } catch { return json({ error: "bad json" }, 400); }
+    if (u.pathname === "/v1/ref/pool") return this.pool(req, b);
+    const uid = String(b.uid || "").toLowerCase();
+    if (!UID_RE.test(uid)) return json({ error: "uid" }, 400);
+    const me = await this.user(uid);
+    if (u.pathname === "/v1/ref/redeem") return this.redeem(uid, me, String(b.code || "").toUpperCase().trim());
+    if (u.pathname === "/v1/ref/paid") return this.paid(uid, me, String(b.tx || ""));
+    await this.fill(uid, me);
+    return json(this.view(me));
+  }
+
+  view(me) {
+    return { code: me.code, friend: !!me.by, invited: me.invited || 0, paidFriends: me.paidFriends || 0,
+             rewards: me.rewards || [], waiting: me.pend || 0 };
+  }
+
+  async user(uid) {
+    let me = await this.ctx.storage.get("u:" + uid);
+    if (me) return me;
+    let code;
+    do {
+      code = Array.from(crypto.getRandomValues(new Uint8Array(6)), (x) => REF_ABC[x % REF_ABC.length]).join("");
+    } while (await this.ctx.storage.get("c:" + code));
+    me = { code, by: null, invited: 0, paidFriends: 0, rewards: [], pend: 0, paid: false };
+    await this.ctx.storage.put({ ["u:" + uid]: me, ["c:" + code]: uid });
+    return me;
+  }
+
+  // Раздать коды скидки из пула тем, кто их ждёт.
+  async fill(uid, me) {
+    if (!me.pend) return;
+    const pool = (await this.ctx.storage.get("pool")) || [];
+    let changed = false;
+    while (me.pend > 0 && pool.length) {
+      me.rewards.push({ code: pool.shift(), at: Date.now() });
+      me.pend--; changed = true;
+    }
+    if (changed) await this.ctx.storage.put({ pool, ["u:" + uid]: me });
+  }
+
+  async redeem(uid, me, code) {
+    if (me.by) return json({ error: "Код друга уже введён" }, 409);
+    if (!/^[A-Z0-9]{6}$/.test(code)) return json({ error: "Такого кода нет" }, 404);
+    const owner = await this.ctx.storage.get("c:" + code);
+    if (!owner) return json({ error: "Такого кода нет" }, 404);
+    if (owner === uid) return json({ error: "Это твой собственный код" }, 400);
+    const inv = await this.ctx.storage.get("u:" + owner);
+    if (inv.by === uid) return json({ error: "Этот друг уже по твоему коду" }, 400);
+    me.by = owner; me.pend = (me.pend || 0) + 1;
+    inv.invited = (inv.invited || 0) + 1;
+    await this.ctx.storage.put({ ["u:" + uid]: me, ["u:" + owner]: inv });
+    await this.fill(uid, me);
+    return json(this.view(me));
+  }
+
+  // Друг оплатил: проверяем сделку у Apple, пригласивший получает скидку.
+  async paid(uid, me, tx) {
+    if (!me.by || me.paid) return json(this.view(me));
+    if (!/^[0-9]{1,30}$/.test(tx)) return json({ error: "tx" }, 400);
+    const env = this.env;
+    if (!env.IAP_P8 || !env.IAP_KEY_ID || !env.IAP_ISSUER) return json({ error: "later" }, 503);
+    const t = await appleTx(env, tx).catch(() => null);
+    if (!t || t.bundleId !== BUNDLE || t.productId !== PRODUCT || t.revocationDate ||
+        String(t.appAccountToken || "").toLowerCase() !== uid) return json({ error: "Покупка не найдена" }, 404);
+    const key = "t:" + (t.originalTransactionId || tx);
+    if (await this.ctx.storage.get(key)) return json({ error: "Покупка уже учтена" }, 409);
+    const inv = await this.ctx.storage.get("u:" + me.by);
+    me.paid = true;
+    inv.paidFriends = (inv.paidFriends || 0) + 1; inv.pend = (inv.pend || 0) + 1;
+    await this.ctx.storage.put({ [key]: uid, ["u:" + uid]: me, ["u:" + me.by]: inv });
+    await this.fill(me.by, inv);
+    return json(this.view(me));
+  }
+
+  async pool(req, b) {
+    const k = req.headers.get("x-admin") || "";
+    if (!this.env.REF_ADMIN || !eq(k, this.env.REF_ADMIN)) return json({ error: "no" }, 403);
+    const add = (Array.isArray(b.codes) ? b.codes : []).map(String).filter((c) => /^[A-Z0-9]{6,30}$/.test(c));
+    const pool = (await this.ctx.storage.get("pool")) || [];
+    const have = new Set(pool);
+    for (const c of add) if (!have.has(c)) { pool.push(c); have.add(c); }
+    await this.ctx.storage.put("pool", pool);
+    return json({ ok: true, size: pool.length });
   }
 }

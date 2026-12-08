@@ -44,7 +44,7 @@ struct PultApp: App {
                     if !CommandLine.arguments.contains("-paywall") && (store.demo || subs.active || (subs.checked && subs.product == nil)) {
                         ChatListView()
                     } else if subs.checked {
-                        PaywallView()
+                        NavigationStack { PaywallView() }
                     } else {
                         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.pBg)
                     }

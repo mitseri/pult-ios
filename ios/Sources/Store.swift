@@ -104,7 +104,17 @@ final class Store {
     func sendPushToken(_ tok: String) async {
         guard api.relay != nil, sentToken != tok else { return }
         struct R: Decodable { let ok: Bool }
-        if let r: R = try? await api.post("/link/push", ["tok": tok, "on": true]), r.ok { sentToken = tok }
+        if let r: R = try? await api.post("/link/push", ["tok": tok, "on": true, "opts": NotifyPrefs.opts()]), r.ok { sentToken = tok }
+    }
+
+    /// Настройки уведомлений поменялись — отправить их на ПК вместе с токеном.
+    func sendPushPrefs() async -> Bool {
+        guard api.relay != nil, let tok = PushHub.shared.token ?? sentToken else { return false }
+        struct R: Decodable { let ok: Bool }
+        let r: R? = try? await api.post("/link/push", ["tok": tok, "on": true, "opts": NotifyPrefs.opts()])
+        if r?.ok == true { sentToken = tok; return true }
+        sentToken = nil
+        return false
     }
 
     // MARK: живая связь
