@@ -23,7 +23,7 @@ def clean(d):
             out[k] = d[k]
     for k in LISTS:
         if isinstance(d.get(k), list):
-            out[k] = [str(x).strip()[:60] for x in d[k] if isinstance(x, str) and x.strip()][:20]
+            out[k] = list(dict.fromkeys(x.strip()[:60] for x in d[k] if isinstance(x, str) and x.strip()))[:20]
     return out
 
 
