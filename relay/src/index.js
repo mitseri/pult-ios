@@ -217,7 +217,7 @@ async function appleTx(env, tx) {
   const jwt = await iapJwt(env);
   for (const host of ["api.storekit.itunes.apple.com", "api.storekit-sandbox.itunes.apple.com"]) {
     const r = await fetch(`https://${host}/inApps/v1/transactions/${tx}`, { headers: { authorization: "Bearer " + jwt } });
-    if (r.status === 404) continue;
+    if (r.status === 404 || r.status === 401) continue;  // 401: боевой ещё не знает приложение до выхода
     if (!r.ok) throw new Error("apple " + r.status);
     const jws = (await r.json()).signedTransactionInfo || "";
     const p = jws.split(".")[1] || "";
