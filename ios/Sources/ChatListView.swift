@@ -282,7 +282,7 @@ struct LimitsReply: Decodable {
     var seven_day: Part?
     var pc: PC?
 
-    static func load(_ store: Store) async -> LimitsReply? {
+    @MainActor static func load(_ store: Store) async -> LimitsReply? {
         if store.demo {
             let now = Date().timeIntervalSince1970
             return LimitsReply(five_hour: .init(used_percentage: 31, resets_at: now + 7_400), seven_day: .init(used_percentage: 67, resets_at: now + 260_000), pc: .init(cpu: 23, ram: 58))
