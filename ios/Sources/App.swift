@@ -41,7 +41,7 @@ struct PultApp: App {
             Group {
                 if store.paired {
                     // подписка обязательна; пока товар не заведён в App Store — пускаем
-                    if !CommandLine.arguments.contains("-paywall") && (store.demo || subs.active || (subs.checked && subs.product == nil)) {
+                    if !CommandLine.arguments.contains("-paywall") && (CommandLine.arguments.contains("-demo") || subs.active || (subs.checked && subs.product == nil)) {
                         ChatListView()
                     } else if subs.checked || CommandLine.arguments.contains("-paywall") {
                         NavigationStack { PaywallView() }
@@ -108,6 +108,14 @@ struct PairView: View {
                     if let s = UIPasteboard.general.string { Task { await pair(s) } }
                 }
                 .foregroundStyle(Color.pBlue).disabled(busy)
+                Button {
+                    store.logoutReason = nil
+                    store.startDemo()
+                } label: {
+                    Label("Посмотреть без компьютера", systemImage: "play.rectangle")
+                        .frame(maxWidth: .infinity).padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered).disabled(busy)
                 Spacer()
                 Button("Подключиться через Tailscale") { error = nil; tailscale = true }
                     .font(.footnote).foregroundStyle(Color.pDim)

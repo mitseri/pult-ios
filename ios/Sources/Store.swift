@@ -15,7 +15,10 @@ final class Store {
     var feedTick = 0                         // растёт, когда в каком-то чате что-то закончилось — лента дочитывается
     var lastError: String?
     var logoutReason: String?
-    let demo = CommandLine.arguments.contains("-demo")   // показ без компа: для скриншотов сборки
+    var demo = CommandLine.arguments.contains("-demo")   // показ без компа: скриншоты сборки и кнопка «Посмотреть без компьютера»
+
+    /// Демо без компьютера: для знакомства и для проверки в App Store.
+    func startDemo() { demo = true; chats = Demo.chats; run = ["s1": "working"]; paired = true }
 
     private(set) var api: API
     private var rev = -1
@@ -87,7 +90,9 @@ final class Store {
         api.relay = nil
         api.key = nil
         paired = false
+        demo = false
         chats = []
+        run = [:]
     }
 
     // MARK: push-уведомления (только через ретранслятор: их шлёт link.py на ПК)

@@ -19,6 +19,7 @@ struct ChatListView: View {
                     if let e = store.lastError {
                         Text(e).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal, 16)
                     }
+                    if store.demo && !CommandLine.arguments.contains("-demo") { DemoBanner() }
                     Summary()
                     if layout == "tiles" { tiles } else { panel }
                 }
@@ -135,35 +136,88 @@ struct OfflineBanner: View {
     }
 }
 
-// MARK: - Сводка «работает / ждёт / ошибка»
+// MARK: - Сводка «работает / ждёт / ошибка»; нажатие раскрывает состояние: лимиты, ПК, идущие чаты
 
 struct Summary: View {
     @Environment(Store.self) private var store
     @State private var lim: LimitsReply?
+    @State private var open = CommandLine.arguments.contains("-status")   // -status: раскрыто для скриншота сборки
 
     var body: some View {
         let st = store.chats.map { store.status($0) }
-        HStack(spacing: 12) {
-            cell(st.filter { $0 == .working || $0 == .queued }.count, "работает", .pMint)
-            cell(st.filter { $0 == .waiting }.count, "ждёт", .pAmber)
-            cell(st.filter { $0 == .error }.count, "ошибка", .pCoral)
-            Spacer(minLength: 0)
-            if let w = lim?.seven_day?.used_percentage {
-                // Недельный лимит Claude: сколько уже потрачено.
-                Text("лимит \(w)%").font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(w >= 90 ? Color.pCoral : w >= 75 ? Color.pAmber : Color.pDim)
-                    .lineLimit(1).fixedSize()
-                    .accessibilityLabel("Недельный лимит Claude потрачен на \(w) процентов"
-                                        + ((lim?.five_hour?.used_percentage).map { ", за 5 часов на \($0)" } ?? ""))
+        let busy = store.chats.filter { store.status($0) != .free }
+        VStack(spacing: 0) {
+            Button { withAnimation(.snappy) { open.toggle() } } label: {
+                HStack(spacing: 12) {
+                    cell(st.filter { $0 == .working || $0 == .queued }.count, "работает", .pMint)
+                    cell(st.filter { $0 == .waiting }.count, "ждёт", .pAmber)
+                    cell(st.filter { $0 == .error }.count, "ошибка", .pCoral)
+                    Spacer(minLength: 0)
+                    if let w = lim?.seven_day?.used_percentage, !open {
+                        Text("лимит \(w)%").font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(w >= 90 ? Color.pCoral : w >= 75 ? Color.pAmber : Color.pDim)
+                            .lineLimit(1).fixedSize()
+                    }
+                    Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(Color.pDim)
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                }
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(open ? "Свернуть состояние" : "Показать состояние: лимиты Claude, компьютер и идущие чаты")
+
+            if open {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 0) {
+                        Ring(value: lim?.seven_day?.used_percentage, title: "неделя", sub: reset(lim?.seven_day?.resets_at), hint: "Недельный лимит Claude")
+                        Ring(value: lim?.five_hour?.used_percentage, title: "5 часов", sub: reset(lim?.five_hour?.resets_at), hint: "Лимит Claude за 5 часов")
+                        Ring(value: lim?.pc?.cpu, title: "процессор", sub: "ПК", hint: "Загрузка процессора компьютера")
+                        Ring(value: lim?.pc?.ram, title: "память", sub: "ПК", hint: "Занятая память компьютера")
+                    }
+                    if busy.isEmpty {
+                        Text("Сейчас ни один чат не работает.").font(.caption).foregroundStyle(Color.pDim)
+                    } else {
+                        Rectangle().fill(Color.pLine).frame(height: 1)
+                        ForEach(busy) { c in
+                            let s = store.status(c)
+                            NavigationLink(value: c.id) {
+                                HStack(spacing: 8) {
+                                    Circle().fill(s.color).frame(width: 7, height: 7)
+                                    Text(c.title ?? c.project ?? "Чат").font(.subheadline).foregroundStyle(Color.pText).lineLimit(1)
+                                    Spacer(minLength: 6)
+                                    Text(s.label ?? "").font(.caption).foregroundStyle(s.color).lineLimit(1).fixedSize()
+                                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Color.pDim)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14).padding(.bottom, 12)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .task(id: store.chats.count) {
-            if store.demo { lim = LimitsReply(five_hour: .init(used_percentage: 31), seven_day: .init(used_percentage: 67)); return }
-            lim = try? await store.api.get("/api/limits")
+        .task(id: open) {
+            // свёрнуто — читаем раз; раскрыто — каждые 5 секунд
+            repeat {
+                if let l = await LimitsReply.load(store) { lim = l }
+                if !open || store.demo { break }
+                try? await Task.sleep(for: .seconds(5))
+            } while !Task.isCancelled
         }
-        .padding(.horizontal, 14).padding(.vertical, 7)
-        .pGlassCapsule()
+        .pGlass(20)
         .padding(.horizontal, 16)
+    }
+
+    private func reset(_ t: Double?) -> String? {
+        guard let t else { return nil }
+        let s = t - Date().timeIntervalSince1970
+        if s <= 0 { return "сброс сейчас" }
+        if s < 3600 { return "сброс \(Int(s / 60)) мин" }
+        if s < 86_400 { return "сброс \(Int(s / 3600)) ч" }
+        return "сброс \(Int(s / 86_400)) дн"
     }
 
     private func cell(_ n: Int, _ t: String, _ c: Color) -> some View {
@@ -175,10 +229,66 @@ struct Summary: View {
     }
 }
 
+/// Кольцо с процентом: зелёное, жёлтое от 75, красное от 90; нет данных — прочерк.
+struct Ring: View {
+    let value: Int?, title: String, sub: String?, hint: String
+
+    var body: some View {
+        let v = value ?? 0
+        let c: Color = v >= 90 ? .pCoral : v >= 75 ? .pAmber : .pMint
+        VStack(spacing: 4) {
+            ZStack {
+                Circle().stroke(Color.pDim.opacity(0.2), lineWidth: 5)
+                Circle().trim(from: 0, to: CGFloat(min(max(v, 0), 100)) / 100)
+                    .stroke(c, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.easeOut(duration: 0.5), value: v)
+                Text(value.map { "\($0)" } ?? "—").font(.subheadline.weight(.bold).monospacedDigit()).foregroundStyle(Color.pText)
+            }
+            .frame(width: 54, height: 54)
+            Text(title).font(.caption).foregroundStyle(Color.pText).lineLimit(1).minimumScaleFactor(0.7)
+            if let sub { Text(sub).font(.caption2).foregroundStyle(Color.pDim).lineLimit(1).minimumScaleFactor(0.7) }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(value.map { "\(hint): \($0) процентов" } ?? "\(hint): нет данных")
+    }
+}
+
+/// Плашка демо-режима: что это и как подключить свой компьютер.
+struct DemoBanner: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "play.rectangle").foregroundStyle(Color.pBlue)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Демо без компьютера").font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
+                Text("Чаты для примера. Подключи свой ПК, чтобы работать по-настоящему.").font(.caption).foregroundStyle(Color.pDim)
+            }
+            Spacer(minLength: 0)
+            Button("Подключить") { store.logout() }.font(.caption.weight(.semibold)).buttonStyle(.bordered)
+        }
+        .padding(12)
+        .pGlass(16, tint: .pBlue)
+        .padding(.horizontal, 10)
+    }
+}
+
 struct LimitsReply: Decodable {
-    struct Part: Decodable { var used_percentage: Int? }
+    struct Part: Decodable { var used_percentage: Int?; var resets_at: Double? }
+    struct PC: Decodable { var cpu: Int?; var ram: Int? }
     var five_hour: Part?
     var seven_day: Part?
+    var pc: PC?
+
+    static func load(_ store: Store) async -> LimitsReply? {
+        if store.demo {
+            let now = Date().timeIntervalSince1970
+            return LimitsReply(five_hour: .init(used_percentage: 31, resets_at: now + 7_400), seven_day: .init(used_percentage: 67, resets_at: now + 260_000), pc: .init(cpu: 23, ram: 58))
+        }
+        return try? await store.api.get("/api/limits")
+    }
 }
 
 // MARK: - Состояния
