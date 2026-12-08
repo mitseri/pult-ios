@@ -95,7 +95,7 @@ struct InviteView: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Скидка 50% тебе и другу").font(.title2.bold()).foregroundStyle(Color.pText)
-                    Text("Друг вводит твой код — получает −50% на месяц подписки. Когда он оформит подписку, такую же скидку получаешь ты. Друзей — сколько угодно.")
+                    Text("Друг вводит твой код — первый месяц бесплатно, а первый платный — со скидкой 50%. Когда он оформит подписку, такую же скидку получаешь ты. Друзей — сколько угодно.")
                         .font(.subheadline).foregroundStyle(Color.pFog)
                 }
                 .padding(.top, 8)
