@@ -110,6 +110,100 @@ elif cmd == "values":
         print("saved lines", len(t.splitlines()))
     except urllib.error.HTTPError as e:
         print(e.code, e.read()[:300])
+elif cmd == "reviewshot":
+    import hashlib, os
+    path = sys.argv[2]; data = open(path, "rb").read()
+    s, j = api("/v1/subscriptionAppStoreReviewScreenshots", {"data": {"type": "subscriptionAppStoreReviewScreenshots", "attributes": {"fileName": os.path.basename(path), "fileSize": len(data)}, "relationships": {"subscription": {"data": {"type": "subscriptions", "id": "6844435210"}}}}})
+    if s >= 300: print(s, j); sys.exit(1)
+    sid = j["data"]["id"]
+    for op in j["data"]["attributes"]["uploadOperations"]:
+        part = data[op["offset"]:op["offset"] + op["length"]]
+        r = urllib.request.Request(op["url"], data=part, method=op["method"], headers={h["name"]: h["value"] for h in op["requestHeaders"]})
+        urllib.request.urlopen(r).read()
+    s, j = api(f"/v1/subscriptionAppStoreReviewScreenshots/{sid}", {"data": {"type": "subscriptionAppStoreReviewScreenshots", "id": sid, "attributes": {"uploaded": True, "sourceFileChecksum": hashlib.md5(data).hexdigest()}}}, "PATCH")
+    print("shot", s)
+    s, j = api("/v1/subscriptions/6844435210")
+    print("state", j["data"]["attributes"]["state"])
+elif cmd == "check":
+    V = "e2e6fcf0-aec7-41ba-9576-01f8e36be41e"
+    s, j = api(f"/v1/appStoreVersions/{V}/build"); print("build:", (j.get("data") or {}).get("attributes", {}).get("version"))
+    s, j = api(f"/v1/appStoreVersions/{V}/appStoreVersionLocalizations")
+    for l in j.get("data", []):
+        a = l["attributes"]
+        print("loc", a["locale"], {k: bool(a.get(k)) for k in ("description", "keywords", "supportUrl", "privacyPolicyUrl", "marketingUrl", "whatsNew")})
+        s2, j2 = api(f"/v1/appStoreVersionLocalizations/{l['id']}/appScreenshotSets?include=appScreenshots")
+        print("  shots", [(x["attributes"]["screenshotDisplayType"], len(x["relationships"]["appScreenshots"]["data"])) for x in j2.get("data", [])])
+    s, j = api(f"/v1/appStoreVersions/{V}/appStoreReviewDetail"); print("review detail:", bool(j.get("data")), {k: bool(v) for k, v in ((j.get("data") or {}).get("attributes") or {}).items()})
+    s, j = api("/v1/apps/6844020709/appInfos")
+    for i in j.get("data", []):
+        print("appinfo", i["attributes"].get("appStoreState"), i["attributes"].get("appStoreAgeRating"))
+        s2, j2 = api(f"/v1/appInfos/{i['id']}/appInfoLocalizations")
+        for l in j2.get("data", []): print("  info", l["attributes"]["locale"], l["attributes"].get("name"), bool(l["attributes"].get("privacyPolicyUrl")))
+        s2, j2 = api(f"/v1/appInfos/{i['id']}/primaryCategory"); print("  category", (j2.get("data") or {}).get("id"))
+    s, j = api("/v1/apps/6844020709/builds?limit=3&sort=-uploadedDate"); print("builds", [(b["attributes"]["version"], b["attributes"]["processingState"]) for b in j.get("data", [])])
+elif cmd == "meta":
+    V, APP, SITE = "e2e6fcf0-aec7-41ba-9576-01f8e36be41e", "6844020709", "https://pult-site.laau-site.workers.dev"
+    T = json.load(open(sys.argv[2], encoding="utf-8"))
+    s, j = api(f"/v1/appStoreVersions/{V}/appStoreVersionLocalizations")
+    loc = j["data"][0]["id"]
+    print("version loc", api(f"/v1/appStoreVersionLocalizations/{loc}", {"data": {"type": "appStoreVersionLocalizations", "id": loc, "attributes": {
+        "description": T["description"], "keywords": T["keywords"], "promotionalText": T["promo"],
+        "supportUrl": SITE + "/support", "marketingUrl": SITE + "/"}}}, "PATCH")[0])
+    print("copyright", api(f"/v1/appStoreVersions/{V}", {"data": {"type": "appStoreVersions", "id": V, "attributes": {"copyright": "2026 Пульт"}}}, "PATCH")[0])
+    s, j = api(f"/v1/apps/{APP}/appInfos"); info = j["data"][0]["id"]
+    s, j = api(f"/v1/appInfos/{info}/appInfoLocalizations"); il = j["data"][0]["id"]
+    s, j = api(f"/v1/appInfoLocalizations/{il}", {"data": {"type": "appInfoLocalizations", "id": il, "attributes": {
+        "subtitle": T["subtitle"], "privacyPolicyUrl": SITE + "/privacy"}}}, "PATCH"); print("info loc", s, "" if s < 300 else j)
+    s, j = api(f"/v1/appInfos/{info}", {"data": {"type": "appInfos", "id": info, "relationships": {
+        "primaryCategory": {"data": {"type": "appCategories", "id": "DEVELOPER_TOOLS"}},
+        "secondaryCategory": {"data": {"type": "appCategories", "id": "PRODUCTIVITY"}}}}}, "PATCH"); print("category", s, "" if s < 300 else j)
+    s, j = api(f"/v1/appInfos/{info}/ageRatingDeclaration"); ar = j["data"]
+    attrs = {k: ("NONE" if isinstance(v, str) else False) for k, v in ar["attributes"].items() if isinstance(v, (str, bool))}
+    s, j = api(f"/v1/ageRatingDeclarations/{ar['id']}", {"data": {"type": "ageRatingDeclarations", "id": ar["id"], "attributes": attrs}}, "PATCH")
+    print("age", s, "" if s < 300 else j, list(attrs))
+    s, j = api(f"/v1/apps/{APP}", {"data": {"type": "apps", "id": APP, "attributes": {"contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT"}}}, "PATCH"); print("rights", s)
+    s, j = api(f"/v1/builds?filter[app]={APP}&sort=-uploadedDate&limit=1"); b = j["data"][0]
+    print("enc", api(f"/v1/builds/{b['id']}", {"data": {"type": "builds", "id": b["id"], "attributes": {"usesNonExemptEncryption": False}}}, "PATCH")[0])
+    s, j = api(f"/v1/appStoreVersions/{V}/relationships/build", {"data": {"type": "builds", "id": b["id"]}}, "PATCH")
+    print("build", b["attributes"]["version"], s, "" if s < 300 else j)
+elif cmd == "shots":
+    import hashlib, glob, os
+    from PIL import Image
+    V = "e2e6fcf0-aec7-41ba-9576-01f8e36be41e"
+    s, j = api(f"/v1/appStoreVersions/{V}/appStoreVersionLocalizations"); loc = j["data"][0]["id"]
+    s, j = api("/v1/appScreenshotSets", {"data": {"type": "appScreenshotSets", "attributes": {"screenshotDisplayType": "APP_IPHONE_67"},
+        "relationships": {"appStoreVersionLocalization": {"data": {"type": "appStoreVersionLocalizations", "id": loc}}}}})
+    print("set", s); sid = j["data"]["id"]
+    for f in sys.argv[2:]:
+        im = Image.open(f).convert("RGB"); im = im.resize((1320, round(im.height * 1320 / im.width)), Image.LANCZOS)
+        top = (im.height - 2868) // 2; im = im.crop((0, top, 1320, top + 2868))
+        out = f[:-4] + "_69.png"; im.save(out); data = open(out, "rb").read()
+        s, j = api("/v1/appScreenshots", {"data": {"type": "appScreenshots", "attributes": {"fileName": os.path.basename(out), "fileSize": len(data)},
+            "relationships": {"appScreenshotSet": {"data": {"type": "appScreenshotSets", "id": sid}}}}})
+        shot = j["data"]["id"]
+        for op in j["data"]["attributes"]["uploadOperations"]:
+            part = data[op["offset"]:op["offset"] + op["length"]]
+            r = urllib.request.Request(op["url"], data=part, method=op["method"], headers={h["name"]: h["value"] for h in op["requestHeaders"]})
+            urllib.request.urlopen(r).read()
+        s, j = api(f"/v1/appScreenshots/{shot}", {"data": {"type": "appScreenshots", "id": shot, "attributes": {"uploaded": True, "sourceFileChecksum": hashlib.md5(data).hexdigest()}}}, "PATCH")
+        print(os.path.basename(f), s); os.remove(out)
+elif cmd == "free":
+    APP = "6844020709"
+    s, j = api(f"/v1/apps/{APP}/appPricePoints?filter[territory]=USA&limit=200")
+    pp = next(p for p in j["data"] if float(p["attributes"]["customerPrice"]) == 0)
+    s, j = api("/v1/appPriceSchedules", {"data": {"type": "appPriceSchedules", "relationships": {
+        "app": {"data": {"type": "apps", "id": APP}}, "baseTerritory": {"data": {"type": "territories", "id": "USA"}},
+        "manualPrices": {"data": [{"type": "appPrices", "id": "${p0}"}]}}},
+        "included": [{"type": "appPrices", "id": "${p0}", "attributes": {"startDate": None},
+                      "relationships": {"appPricePoint": {"data": {"type": "appPricePoints", "id": pp["id"]}}}}]})
+    print("price", s, "" if s < 300 else j)
+    s, j = api("/v1/territories?limit=200"); terr = [t["id"] for t in j["data"]]
+    inc = [{"type": "territoryAvailabilities", "id": f"${{t{i}}}", "attributes": {"available": True, "releaseDate": None, "preOrderEnabled": False},
+            "relationships": {"territory": {"data": {"type": "territories", "id": t}}}} for i, t in enumerate(terr)]
+    s, j = api("/v2/appAvailabilities", {"data": {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": True},
+        "relationships": {"app": {"data": {"type": "apps", "id": APP}},
+                          "territoryAvailabilities": {"data": [{"type": "territoryAvailabilities", "id": x["id"]} for x in inc]}}}, "included": inc})
+    print("availability", len(terr), s, "" if s < 300 else str(j)[:500])
 elif cmd == "raw":
     s, j = api(sys.argv[2], json.loads(sys.argv[3]) if len(sys.argv) > 3 else None)
     print(s, json.dumps(j, ensure_ascii=False)[:3000])
