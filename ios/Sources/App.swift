@@ -35,12 +35,15 @@ struct PultApp: App {
     @State private var subs = Subs()
     @Environment(\.scenePhase) private var phase
     @AppStorage("theme") private var theme = "system"   // system / light / dark
+    @AppStorage("introSeen") private var introSeen = false   // презентация первого запуска показана
 
     var body: some Scene {
         WindowGroup {
             @Bindable var store = store
             Group {
-                if store.paired {
+                if store.demo && !introSeen && !CommandLine.arguments.contains("-demo") {
+                    IntroView { introSeen = true }
+                } else if store.paired {
                     // подписка обязательна; пока товар не заведён в App Store — пускаем
                     if !CommandLine.arguments.contains("-paywall") && (store.demo || subs.active || (subs.checked && subs.product == nil)) {
                         ChatListView()
