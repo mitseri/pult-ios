@@ -92,8 +92,18 @@ jobs:
           D="Pult-Mac-${{ matrix.arch }}.dmg"
           codesign --force --timestamp --sign "$MAC_ID" "$D"
           echo "$ASC_P8" > "$RUNNER_TEMP/k.p8"
-          xcrun notarytool submit "$D" --key "$RUNNER_TEMP/k.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER" --wait --timeout 40m | tee n.txt
-          grep -q "status: Accepted" n.txt || { xcrun notarytool log $(grep -m1 -o 'id: [0-9a-f-]*' n.txt | cut -d' ' -f2) --key "$RUNNER_TEMP/k.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER"; exit 1; }
+          A=(--key "$RUNNER_TEMP/k.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER")
+          xcrun notarytool submit "$D" "${A[@]}" --output-format json | tee n.json
+          SID=$(python3 -c "import json;print(json.load(open('n.json'))['id'])")
+          # опрашиваем сами: долгое --wait рвётся по таймауту сети
+          ST=""
+          for i in $(seq 1 120); do
+            ST=$(xcrun notarytool info "$SID" "${A[@]}" --output-format json 2>/dev/null | python3 -c "import json,sys;print(json.load(sys.stdin)['status'])" 2>/dev/null || echo "?")
+            echo "$(date +%T) $ST"
+            [ "$ST" = "In Progress" ] || [ "$ST" = "?" ] || break
+            sleep 30
+          done
+          [ "$ST" = "Accepted" ] || { xcrun notarytool log "$SID" "${A[@]}" || true; exit 1; }
           xcrun stapler staple "$D"
           spctl -a -t open --context context:primary-signature -v "$D"
       - uses: actions/upload-artifact@v4
