@@ -273,6 +273,7 @@ struct ChatView: View {
     private func send(_ choice: String?) async {
         let body = composed(choice)
         guard !body.isEmpty else { return }
+        if store.demo { store.askPC = true; return }
         sending = true
         defer { sending = false }
         do {

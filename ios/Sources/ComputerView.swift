@@ -191,6 +191,7 @@ private struct ScreenPane: View {
     private func sendText() async {
         let t = text
         guard !t.isEmpty else { return }
+        if store.demo { store.askPC = true; return }
         text = ""
         await post("/api/screen/text", ["text": t])
     }

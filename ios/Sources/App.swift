@@ -38,11 +38,19 @@ struct PultApp: App {
 
     var body: some Scene {
         WindowGroup {
+            @Bindable var store = store
             Group {
                 if store.paired {
                     // подписка обязательна; пока товар не заведён в App Store — пускаем
-                    if !CommandLine.arguments.contains("-paywall") && (CommandLine.arguments.contains("-demo") || subs.active || (subs.checked && subs.product == nil)) {
+                    if !CommandLine.arguments.contains("-paywall") && (store.demo || subs.active || (subs.checked && subs.product == nil)) {
                         ChatListView()
+                            .alert("Подключи компьютер", isPresented: $store.askPC) {
+                                Button("Подключить") { store.logout() }
+                                Button("Скачать программу") { UIApplication.shared.open(URL(string: "https://pult-site.laau-site.workers.dev/download")!) }
+                                Button("Позже", role: .cancel) {}
+                            } message: {
+                                Text("Без компьютера приложение работает как демо и не пишет в чаты. Поставь программу «Пульт» на Windows или Mac и подключи её — откроются все функции.")
+                            }
                     } else if subs.checked || CommandLine.arguments.contains("-paywall") {
                         NavigationStack { PaywallView() }
                     } else {
@@ -117,7 +125,7 @@ struct PairView: View {
                     store.logoutReason = nil
                     store.startDemo()
                 } label: {
-                    Label("Посмотреть без компьютера", systemImage: "play.rectangle")
+                    Label("Пока без компьютера", systemImage: "play.rectangle")
                         .frame(maxWidth: .infinity).padding(.vertical, 6)
                 }
                 .buttonStyle(.bordered).disabled(busy)

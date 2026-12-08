@@ -19,6 +19,7 @@ final class Store {
 
     /// Демо без компьютера: для знакомства и для проверки в App Store.
     func startDemo() { demo = true; chats = Demo.chats; run = ["s1": "working"]; paired = true }
+    var askPC = false                        // в демо попытались написать — показать «Подключи компьютер»
 
     private(set) var api: API
     private var rev = -1
@@ -34,7 +35,7 @@ final class Store {
         }
         api = API(base: base, key: key, relay: relay)
         paired = key != nil || relay != nil
-        if demo { paired = true; chats = Demo.chats; run = ["s1": "working"] }
+        if demo || (!paired && !CommandLine.arguments.contains("-pair")) { demo = true; paired = true; chats = Demo.chats; run = ["s1": "working"] }   // без компа — сразу демо, писать нельзя
     }
 
     /// Имя компьютера, к которому привязан телефон (через ретранслятор).

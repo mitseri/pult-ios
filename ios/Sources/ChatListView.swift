@@ -258,19 +258,24 @@ struct Ring: View {
 /// Плашка демо-режима: что это и как подключить свой компьютер.
 struct DemoBanner: View {
     @Environment(Store.self) private var store
+    @State private var paywall = false
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "play.rectangle").foregroundStyle(Color.pBlue)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Демо без компьютера").font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
-                Text("Чаты для примера. Подключи свой ПК, чтобы работать по-настоящему.").font(.caption).foregroundStyle(Color.pDim)
+                Text("Компьютер не подключён").font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
+                Text("Это чаты для примера, писать нельзя. Подключи Windows или Mac — откроются все функции.").font(.caption).foregroundStyle(Color.pDim)
             }
             Spacer(minLength: 0)
-            Button("Подключить") { store.logout() }.font(.caption.weight(.semibold)).buttonStyle(.bordered)
+            VStack(spacing: 6) {
+                Button("Подключить") { store.logout() }.font(.caption.weight(.semibold)).buttonStyle(.bordered)
+                Button("Подписка") { paywall = true }.font(.caption2).foregroundStyle(Color.pBlue)
+            }
         }
         .padding(12)
         .pGlass(16, tint: .pBlue)
+        .sheet(isPresented: $paywall) { NavigationStack { PaywallView() } }
         .padding(.horizontal, 10)
     }
 }

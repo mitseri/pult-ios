@@ -36,7 +36,8 @@ jobs:
           xcrun simctl install $UDID "$APP"
           mkdir -p shots
           shot() { n=$1; shift; xcrun simctl launch --terminate-running-process $UDID ua.pultclaude.app "$@"; sleep 10; xcrun simctl io $UDID screenshot shots/$n.png; }
-          shot 1_pair
+          shot 0_first
+          shot 1_pair -pair
           shot 2_tiles_light -demo -tiles
           shot 3_panel_dark -demo -panel -dark
           shot 4_tiles_dark -demo -tiles -dark
