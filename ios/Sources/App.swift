@@ -95,7 +95,7 @@ struct PairView: View {
                 Text("На компьютере открой программу «Пульт» и нажми «Подключить телефон». Наведи камеру на QR-код или введи код под ним.")
                     .foregroundStyle(Color.pFog)
                 Link(destination: URL(string: "https://pult-site.laau-site.workers.dev/download")!) {
-                    Label("Нет программы на компе? Скачать для Windows", systemImage: "arrow.down.circle")
+                    Label("Нет программы на компе? Скачать для Windows или Mac", systemImage: "arrow.down.circle")
                         .font(.callout.weight(.semibold))
                 }
                 .foregroundStyle(Color.pMint)
