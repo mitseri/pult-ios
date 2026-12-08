@@ -4,12 +4,10 @@ struct ChatListView: View {
     @Environment(Store.self) private var store
     @AppStorage("layout") private var layout = "tiles"   // tiles / panel
     @AppStorage("theme") private var theme = "system"
-    @State private var showNew = false
-    @State private var showRules = false
-    @State private var showPC = false
     @State private var askUnpair = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var path: [String] = []
+    static let pcPage = "#pc", rulesPage = "#rules", newPage = "#new"
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -30,32 +28,30 @@ struct ChatListView: View {
             .refreshable { await store.loadChats() }
             .navigationTitle("Чаты")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: String.self) { id in ChatView(chatID: id) }
+            .navigationDestination(for: String.self) { id in
+                switch id {
+                case Self.pcPage: ComputerView()
+                case Self.rulesPage: RulesView()
+                case Self.newPage: NewChatView { id in path = [id] }
+                default: ChatView(chatID: id)
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Circle().fill(store.online ? Color.pMint : Color.pDim.opacity(0.5)).frame(width: 9, height: 9)
                         .accessibilityLabel(store.online ? "комп на связи" : "нет связи")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showPC = true } label: { Image(systemName: "desktopcomputer") }.accessibilityLabel("Компьютер")
+                    Button { path.append(Self.pcPage) } label: { Image(systemName: "desktopcomputer") }.accessibilityLabel("Компьютер")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showNew = true } label: { Image(systemName: "plus") }
+                    Button { path.append(Self.newPage) } label: { Image(systemName: "plus") }
                 }
                 ToolbarItem(placement: .topBarTrailing) { menu }
             }
-            .sheet(isPresented: $showRules) {
-                NavigationStack {
-                    RulesView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showRules = false } } }
-                }
-            }
-            .sheet(isPresented: $showPC) { ComputerView().preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil) }
             .confirmationDialog("Отвязать этот телефон?", isPresented: $askUnpair, titleVisibility: .visible) {
                 Button("Отвязать", role: .destructive) { store.logout() }
             } message: { Text("Чтобы вернуться, нужно будет снова отсканировать QR на компьютере.") }
-            .sheet(isPresented: $showNew) {
-                NewChatView { id in showNew = false; path.append(id) }
-            }
         }
         .onChange(of: PushHub.shared.openChat) { _, id in
             if let id { path = [id]; PushHub.shared.openChat = nil }
@@ -68,9 +64,9 @@ struct ChatListView: View {
             if store.demo, a.contains("-panel") { layout = "panel" }
             if store.demo, a.contains("-tiles") { layout = "tiles" }
             if store.demo, a.contains("-chat"), let c = store.chats.first { path = [c.id] }
-            if store.demo, a.contains("-new") { showNew = true }
-            if store.demo, a.contains("-pc") { showPC = true }
-            if store.demo, a.contains("-rules") { showRules = true }
+            if store.demo, a.contains("-new") { path = [Self.newPage] }
+            if store.demo, a.contains("-pc") { path = [Self.pcPage] }
+            if store.demo, a.contains("-rules") { path = [Self.rulesPage] }
         }
     }
 
@@ -85,7 +81,7 @@ struct ChatListView: View {
                 Text("Светлая").tag("light")
                 Text("Тёмная").tag("dark")
             }
-            Button { showRules = true } label: { Label("Правила", systemImage: "text.badge.checkmark") }
+            Button { path.append(Self.rulesPage) } label: { Label("Правила", systemImage: "text.badge.checkmark") }
             Divider()
             Button("Отвязать телефон", role: .destructive) { askUnpair = true }
         } label: { Image(systemName: "slider.horizontal.3") }

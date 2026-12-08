@@ -62,11 +62,11 @@ struct ChatView: View {
             if store.demo, CommandLine.arguments.contains("-vybor") { vybor = VyborRef(id: "reviews", title: "") }
             if store.demo, CommandLine.arguments.contains("-access") { showAccess = true }
         }
-        .sheet(isPresented: $showAccess) { ChatAccessView(chatID: chatID) }
-        .sheet(isPresented: $showRules) { ChatRulesView(chatID: chatID, project: chat?.project ?? "") }
-        .sheet(isPresented: $showSkills) { SkillPicker { s in withAnimation(.snappy) { skill = s; if text == "/" { text = "" } } } }
+        .navigationDestination(isPresented: $showAccess) { ChatAccessView(chatID: chatID) }
+        .navigationDestination(isPresented: $showRules) { ChatRulesView(chatID: chatID, project: chat?.project ?? "") }
+        .navigationDestination(isPresented: $showSkills) { SkillPicker { s in withAnimation(.snappy) { skill = s; if text == "/" { text = "" } } } }
         .onChange(of: text) { old, new in if old.isEmpty && new == "/" { showSkills = true } }
-        .sheet(item: $vybor) { v in VyborView(id: v.id) { msg in Task { await send(msg) } } }
+        .navigationDestination(item: $vybor) { v in VyborView(id: v.id) { msg in Task { await send(msg) } } }
         .onChange(of: store.feedTick) { _, _ in Task { await load() } }
         .onChange(of: photos) { _, items in Task { await attach(items) } }
     }

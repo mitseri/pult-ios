@@ -85,7 +85,7 @@ struct RulesView: View {
         .background { GlassBackdrop() }
         .navigationTitle("Правила")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { edit = Rule.blank } label: { Image(systemName: "plus") } } }
-        .sheet(item: $edit) { r in RuleEditor(rule: r) { await load() } }
+        .navigationDestination(item: $edit) { r in RuleEditor(rule: r) { await load() } }
         .task { await load() }
         .refreshable { await load() }
     }
@@ -135,7 +135,6 @@ struct RuleEditor: View {
     @State private var scope: Rule.Scope = .all
 
     var body: some View {
-        NavigationStack {
             Form {
                 Section("Название") {
                     TextField("Например: Пиши коротко", text: $rule.title)
@@ -174,7 +173,6 @@ struct RuleEditor: View {
             .navigationTitle(rule.id.isEmpty ? "Новое правило" : "Правило")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Сохранить") { Task { await save() } }
                         .disabled(busy || rule.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -188,7 +186,6 @@ struct RuleEditor: View {
                     projects = r.items.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
                 }
             }
-        }
     }
 
     private func toggle(_ name: String) {
@@ -249,7 +246,6 @@ struct ChatRulesView: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
             Form {
                 if rules.isEmpty {
                     Text("Правил пока нет. Создайте их в разделе «Правила» в меню списка чатов.").foregroundStyle(Color.pFog)
@@ -261,7 +257,6 @@ struct ChatRulesView: View {
             .navigationTitle("Правила чата")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Готово") { Task { await save() } } }
             }
             .task {
@@ -270,8 +265,6 @@ struct ChatRulesView: View {
                     on = Set(rules.filter { $0.chats.contains(chatID) }.map(\.id))
                 } catch { self.error = error.localizedDescription }
             }
-        }
-        .presentationDetents([.medium, .large])
     }
 
     private func save() async {

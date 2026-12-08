@@ -13,7 +13,6 @@ struct NewChatView: View {
     @State private var ruleOn: Set<String> = []
 
     var body: some View {
-        NavigationStack {
             Form {
                 Section("Проект") {
                     Picker("Папка", selection: $pick) {
@@ -32,7 +31,6 @@ struct NewChatView: View {
             .navigationTitle("Новый чат")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Начать") { Task { await create() } }
                         .disabled(busy || pick == nil || text.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -48,7 +46,6 @@ struct NewChatView: View {
                     self.error = error.localizedDescription
                 }
             }
-        }
     }
 
     private func create() async {

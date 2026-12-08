@@ -9,7 +9,6 @@ struct ComputerView: View {
     @State private var tab = CommandLine.arguments.contains("-pcfiles") ? 1 : CommandLine.arguments.contains("-pcpower") ? 2 : 0
 
     var body: some View {
-        NavigationStack {
             VStack(spacing: 12) {
                 Picker("", selection: $tab) {
                     Text("Экран").tag(0)
@@ -32,8 +31,6 @@ struct ComputerView: View {
             .background { GlassBackdrop(animated: false) }
             .navigationTitle("Компьютер")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
-        }
     }
 }
 
@@ -519,7 +516,6 @@ private struct PowerPane: View {
 
 struct ChatAccessView: View {
     @Environment(Store.self) private var store
-    @AppStorage("theme") private var theme = "system"
     @Environment(\.dismiss) private var dismiss
     let chatID: String
     @State private var full = false
@@ -528,7 +524,6 @@ struct ChatAccessView: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 toggle("cursorarrow.rays", "Полное управление", "Claude сам нажимает, печатает и открывает программы на компе. Видно плашку «Claude работает за компьютером».", $full, "full")
                 toggle("envelope.badge", "Вход по почте", "Сам берёт коды входа из твоей почты.", $mail, "mail")
@@ -545,12 +540,7 @@ struct ChatAccessView: View {
             .background { GlassBackdrop(animated: false) }
             .navigationTitle("Доступ к компьютеру")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
             .task { await load() }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationBackground(Color.pBg)
-        .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
     }
 
     private func toggle(_ icon: String, _ t: String, _ d: String, _ v: Binding<Bool>, _ key: String) -> some View {

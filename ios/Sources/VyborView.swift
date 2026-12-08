@@ -48,9 +48,9 @@ struct VyborView: View {
     @State private var state = ""
     @State private var loaded = false
     @State private var saveTask: Task<Void, Never>?
+    @State private var sent = false
 
     var body: some View {
-        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     if !page.intro.isEmpty {
@@ -67,8 +67,8 @@ struct VyborView: View {
             .background(Color.pBg)
             .navigationTitle(page.title)
             .navigationBarTitleDisplayMode(.inline)
+            .onDisappear { if loaded && !sent && zoom == nil { Task { await save(false) } } }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { Task { await save(false); dismiss() } } }
                 ToolbarItem(placement: .confirmationAction) { Button("Готово") { Task { await done() } }.fontWeight(.bold) }
                 if !state.isEmpty { ToolbarItem(placement: .bottomBar) {
                     Text(state).font(.caption.monospaced()).foregroundStyle(Color.pDim)
@@ -90,7 +90,6 @@ struct VyborView: View {
                     .padding()
                 }
             }
-        }
     }
 
     private func question(_ q: VyPage.Q, _ qi: Int) -> some View {
@@ -225,6 +224,7 @@ struct VyborView: View {
         let c = comment.trimmingCharacters(in: .whitespacesAndNewlines)
         if out.isEmpty && c.isEmpty { state = "Отметь вариант или напиши комментарий"; return }
         guard await save(true) else { return }
+        sent = true
         dismiss()
         onDone("Выбор со страницы «\(page.title)» (\(id)):\n" + out.joined(separator: "\n") + (c.isEmpty ? "" : "\nКомментарий: " + c))
     }
@@ -236,7 +236,7 @@ private struct Zoomed: Identifiable {
 }
 
 /// Блок ```vybor {"id","title"}``` в ответе Claude.
-struct VyborRef: Identifiable {
+struct VyborRef: Identifiable, Hashable {
     let id: String
     let title: String
 

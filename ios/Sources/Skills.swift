@@ -43,7 +43,6 @@ struct SkillPicker: View {
     private let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
-        NavigationStack {
             ScrollView {
                 LazyVGrid(columns: cols, spacing: 10) {
                     ForEach(Skill.all) { s in
@@ -60,10 +59,6 @@ struct SkillPicker: View {
             .background { GlassBackdrop() }
             .navigationTitle("Режим")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
     }
 }
 
