@@ -59,7 +59,19 @@ jobs:
           plutil -replace CFBundleDisplayName -string "Пульт" "$P"
           plutil -replace NSAppleEventsUsageDescription -string "Пульт выключает и перезагружает Mac и меняет громкость по команде с телефона." "$P"
           plutil -replace LSMinimumSystemVersion -string "13.0" "$P"
-          codesign --force --deep --sign - ../dist/Pult.app
+      - name: Sign
+        env: { MAC_P12: "${{ secrets.MAC_P12 }}", MAC_P12_PW: "${{ secrets.MAC_P12_PW }}" }
+        run: |
+          K="$RUNNER_TEMP/sign.keychain-db"; KP=$(uuidgen)
+          echo "$MAC_P12" | base64 --decode > "$RUNNER_TEMP/c.p12"
+          security create-keychain -p "$KP" "$K"; security set-keychain-settings -lut 3600 "$K"; security unlock-keychain -p "$KP" "$K"
+          security import "$RUNNER_TEMP/c.p12" -k "$K" -P "$MAC_P12_PW" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$K" >/dev/null
+          security list-keychains -d user -s "$K" $(security list-keychains -d user | tr -d '"')
+          ID=$(security find-identity -v -p codesigning "$K" | grep -o '"Developer ID Application[^"]*"' | head -1 | tr -d '"')
+          echo "identity: $ID"; echo "MAC_ID=$ID" >> "$GITHUB_ENV"
+          codesign --force --deep --options runtime --timestamp --entitlements desktop/pack/entitlements.plist --sign "$ID" desktop/dist/Pult.app
+          codesign --verify --deep --strict desktop/dist/Pult.app
       - name: Smoke test
         run: |
           export PULT_DATA="$RUNNER_TEMP/pd" PULT_PORT=8795
@@ -71,5 +83,15 @@ jobs:
         run: |
           mkdir dmg && cp -R desktop/dist/Pult.app dmg/ && ln -s /Applications dmg/Applications
           hdiutil create -volname "Пульт" -srcfolder dmg -ov -format UDZO "Pult-Mac-${{ matrix.arch }}.dmg"
+      - name: Notarize
+        env: { ASC_P8: "${{ secrets.ASC_P8 }}", ASC_KEY_ID: "${{ secrets.ASC_KEY_ID }}", ASC_ISSUER: "${{ secrets.ASC_ISSUER }}" }
+        run: |
+          D="Pult-Mac-${{ matrix.arch }}.dmg"
+          codesign --force --timestamp --sign "$MAC_ID" "$D"
+          echo "$ASC_P8" > "$RUNNER_TEMP/k.p8"
+          xcrun notarytool submit "$D" --key "$RUNNER_TEMP/k.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER" --wait --timeout 40m | tee n.txt
+          grep -q "status: Accepted" n.txt || { xcrun notarytool log $(grep -m1 -o 'id: [0-9a-f-]*' n.txt | cut -d' ' -f2) --key "$RUNNER_TEMP/k.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER"; exit 1; }
+          xcrun stapler staple "$D"
+          spctl -a -t open --context context:primary-signature -v "$D"
       - uses: actions/upload-artifact@v4
         with: { name: "Pult-Mac-${{ matrix.arch }}", path: "Pult-Mac-${{ matrix.arch }}.dmg" }
