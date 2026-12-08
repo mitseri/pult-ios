@@ -8,3 +8,6 @@ __pycache__/
 ЗАДАНИЕ.md
 ПЛАН.md
 shots/
+desktop/dist/
+desktop/build/
+desktop/pack/Output/

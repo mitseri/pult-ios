@@ -1,0 +1,75 @@
+name: Desktop build
+on:
+  push:
+    paths: ["desktop/app/**", "desktop/pack/**", "desktop/requirements.txt", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (x.y.z)"
+        default: "1.0.0"
+permissions:
+  contents: read
+env:
+  PULT_VER: ${{ github.event.inputs.version || '1.0.0' }}
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r desktop/requirements.txt
+      - name: PyInstaller
+        working-directory: desktop/app
+        run: python -m PyInstaller --noconfirm --windowed --onedir --name Pult --icon ../pack/pult.ico --distpath ../dist --workpath ../build pult.py
+      - name: Smoke test
+        shell: bash
+        run: |
+          export PULT_DATA="$RUNNER_TEMP/pd" PULT_PORT=8795
+          desktop/dist/Pult/Pult.exe --hidden &
+          for i in $(seq 1 30); do sleep 1; [ -f "$PULT_DATA/main_key.dat" ] && curl -sf -H "X-Desk-Key: $(cat $PULT_DATA/main_key.dat)" http://127.0.0.1:8795/api/screens && break; done
+          curl -sf -H "X-Desk-Key: $(cat $PULT_DATA/main_key.dat)" http://127.0.0.1:8795/api/later
+          taskkill //IM Pult.exe //F || true
+      - name: Installer
+        working-directory: desktop/pack
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" pult.iss'
+      - uses: actions/upload-artifact@v4
+        with: { name: Pult-Windows, path: desktop/pack/Output/Pult-Setup.exe }
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, arch: arm64 }
+          - { os: macos-13, arch: intel }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r desktop/requirements.txt
+      - name: PyInstaller
+        working-directory: desktop/app
+        run: |
+          python -m PyInstaller --noconfirm --windowed --onedir --name Pult --icon ../pack/pult_1024.png \
+            --osx-bundle-identifier ua.pultclaude.desktop --distpath ../dist --workpath ../build pult.py
+          P=../dist/Pult.app/Contents/Info.plist
+          plutil -replace CFBundleShortVersionString -string "$PULT_VER" "$P"
+          plutil -replace CFBundleDisplayName -string "Пульт" "$P"
+          plutil -replace NSAppleEventsUsageDescription -string "Пульт выключает и перезагружает Mac и меняет громкость по команде с телефона." "$P"
+          plutil -replace LSMinimumSystemVersion -string "13.0" "$P"
+          codesign --force --deep --sign - ../dist/Pult.app
+      - name: Smoke test
+        run: |
+          export PULT_DATA="$RUNNER_TEMP/pd" PULT_PORT=8795
+          desktop/dist/Pult.app/Contents/MacOS/Pult --hidden &
+          for i in $(seq 1 30); do sleep 1; [ -f "$PULT_DATA/main_key.dat" ] && curl -sf -H "X-Desk-Key: $(cat $PULT_DATA/main_key.dat)" http://127.0.0.1:8795/api/later && break; done
+          curl -sf -H "X-Desk-Key: $(cat $PULT_DATA/main_key.dat)" http://127.0.0.1:8795/api/projects
+          pkill -f Pult.app || true
+      - name: DMG
+        run: |
+          mkdir dmg && cp -R desktop/dist/Pult.app dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Пульт" -srcfolder dmg -ov -format UDZO "Pult-Mac-${{ matrix.arch }}.dmg"
+      - uses: actions/upload-artifact@v4
+        with: { name: "Pult-Mac-${{ matrix.arch }}", path: "Pult-Mac-${{ matrix.arch }}.dmg" }

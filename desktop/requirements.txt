@@ -1,0 +1,6 @@
+websockets>=13
+cryptography>=42
+qrcode>=7.4
+pillow>=10.3
+psutil>=5.9
+pyinstaller>=6.10
