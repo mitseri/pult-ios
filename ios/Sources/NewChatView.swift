@@ -28,6 +28,8 @@ struct NewChatView: View {
                 }
                 if let error { Text(error).foregroundStyle(Color.pCoral) }
             }
+            .scrollContentBackground(.hidden)
+            .background { GlassBackdrop(animated: false) }
             .navigationTitle("Новый чат")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -37,6 +39,7 @@ struct NewChatView: View {
                 }
             }
             .task {
+                if let t = PushHub.shared.newTask { text = t; PushHub.shared.newTask = nil }
                 rules = (try? await RulesAPI.list(store)) ?? []
                 if store.demo { projects = Demo.projects; return }
                 do {

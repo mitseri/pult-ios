@@ -11,6 +11,7 @@ final class Store {
     var chats: [ChatItem] = []
     var run: [String: String] = [:]          // sid -> working / queued / waiting_user / error
     var online = false
+    var feedSid: String?                     // чей чат изменился (nil — неизвестно, дочитать любой)
     var feedTick = 0                         // растёт, когда в каком-то чате что-то закончилось — лента дочитывается
     var lastError: String?
     var logoutReason: String?
@@ -149,9 +150,10 @@ final class Store {
         case "run":
             guard let sid = ev.sid else { return }
             if ev.state == "idle" { run[sid] = nil } else { run[sid] = ev.state }
-            if ev.state == "idle" || ev.state == "error" || ev.state == "waiting_user" { feedTick += 1 }
+            if ev.state == "idle" || ev.state == "error" || ev.state == "waiting_user" { feedSid = sid; feedTick += 1 }
         case "chats":
             await loadChats()
+            feedSid = nil
             feedTick += 1
         default:
             break

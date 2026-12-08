@@ -56,7 +56,9 @@ struct ChatListView: View {
         .onChange(of: PushHub.shared.openChat) { _, id in
             if let id { path = [id]; PushHub.shared.openChat = nil }
         }
+        .onChange(of: PushHub.shared.newTask) { _, t in if t != nil { path = [Self.newPage] } }
         .task {
+            if PushHub.shared.newTask != nil { path = [Self.newPage] }
             if let id = PushHub.shared.openChat { path = [id]; PushHub.shared.openChat = nil }
             store.start(); await store.loadChats()
             let a = CommandLine.arguments
@@ -88,12 +90,14 @@ struct ChatListView: View {
     }
 
     private var tiles: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
-            ForEach(store.chats) { c in
-                NavigationLink(value: c.id) { ChatTile(chat: c) }.buttonStyle(GlassPress()).pScroll3D()
+        GlassGroup {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
+                ForEach(store.chats) { c in
+                    NavigationLink(value: c.id) { ChatTile(chat: c) }.buttonStyle(GlassPress()).pScroll3D()
+                }
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
     }
 
     private var panel: some View {
@@ -129,6 +133,7 @@ struct OfflineBanner: View {
 
 struct Summary: View {
     @Environment(Store.self) private var store
+    @State private var lim: LimitsReply?
 
     var body: some View {
         let st = store.chats.map { store.status($0) }
@@ -137,10 +142,22 @@ struct Summary: View {
             cell(st.filter { $0 == .waiting }.count, "ждёт", .pAmber)
             cell(st.filter { $0 == .error }.count, "ошибка", .pCoral)
             Spacer(minLength: 0)
+            if let w = lim?.seven_day?.used_percentage {
+                // Недельный лимит Claude: сколько уже потрачено.
+                Text("лимит \(w)%").font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(w >= 90 ? Color.pCoral : w >= 75 ? Color.pAmber : Color.pDim)
+                    .lineLimit(1).fixedSize()
+                    .accessibilityLabel("Недельный лимит Claude потрачен на \(w) процентов"
+                                        + ((lim?.five_hour?.used_percentage).map { ", за 5 часов на \($0)" } ?? ""))
+            }
+        }
+        .task(id: store.chats.count) {
+            if store.demo { lim = LimitsReply(five_hour: .init(used_percentage: 31), seven_day: .init(used_percentage: 67)); return }
+            lim = try? await store.api.get("/api/limits")
         }
         .padding(.horizontal, 14).padding(.vertical, 7)
         .pGlassCapsule()
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 16)
     }
 
     private func cell(_ n: Int, _ t: String, _ c: Color) -> some View {
@@ -150,6 +167,12 @@ struct Summary: View {
             Text(t).font(.caption).foregroundStyle(Color.pDim).lineLimit(1).minimumScaleFactor(0.8)
         }
     }
+}
+
+struct LimitsReply: Decodable {
+    struct Part: Decodable { var used_percentage: Int? }
+    var five_hour: Part?
+    var seven_day: Part?
 }
 
 // MARK: - Состояния
@@ -215,8 +238,7 @@ struct ChatTile: View {
         }
         .padding(13)
         .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .pGlass(18, tint: st == .free || st == .queued ? nil : st.color)
+        .pGlass(18, tint: st == .free || st == .queued ? nil : st.color.opacity(0.3))
         .contentShape(RoundedRectangle(cornerRadius: 18))
     }
 }
@@ -230,7 +252,6 @@ struct ChatRow: View {
         let st = store.status(chat)
         HStack(alignment: .top, spacing: 10) {
             Circle().fill(st.color).frame(width: 9, height: 9)
-                .overlay(Circle().stroke(st.color.opacity(st == .working ? 0.25 : 0), lineWidth: 6))
                 .padding(.top, 6)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {

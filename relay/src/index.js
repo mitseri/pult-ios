@@ -114,7 +114,7 @@ export class Room extends DurableObject {
     const title = String(o.title || "Пульт").slice(0, 100);
     const body = String(o.body || "").slice(0, 200);
     const chat = String(o.chat || "").slice(0, 100);
-    const payload = JSON.stringify({ aps: { alert: { title, body }, sound: "default", "thread-id": chat || "pult" }, chat });
+    const payload = JSON.stringify({ aps: { alert: { title, body }, sound: "default", "thread-id": chat || "pult", category: chat ? "CHAT" : undefined }, chat });
     const jwt = await apnsJwt(env);
     const gone = [], err = [];
     await Promise.all(toks.map(async (tok) => {

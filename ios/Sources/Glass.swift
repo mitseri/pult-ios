@@ -15,9 +15,7 @@ extension View {
     /// 3D-проявление при прокрутке: карточка «наклоняется» у краёв экрана и выпрямляется к центру.
     func pScroll3D() -> some View {
         scrollTransition(.interactive, axis: .vertical) { v, phase in
-            v.rotation3DEffect(.degrees(phase.value * -14), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
-                .scaleEffect(1 - abs(phase.value) * 0.07)
-                .opacity(1 - abs(phase.value) * 0.35)
+            v.opacity(1 - abs(phase.value) * 0.3)
         }
     }
 }
@@ -35,12 +33,20 @@ private struct GlassBG<S: InsettableShape>: ViewModifier {
                 .background { shape.fill(.ultraThinMaterial) }
                 .background { if let tint { shape.fill(tint.opacity(0.14)) } }
                 .overlay {
-                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.05), .white.opacity(0.18)],
-                                                      startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.03), .white.opacity(0.08)],
+                                                      startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.5)
                 }
                 .clipShape(shape)
-                .shadow(color: .black.opacity(0.12), radius: 14, y: 6)
         }
+    }
+}
+
+/// iOS 26: стекло соседних плиток считается одним проходом.
+struct GlassGroup<C: View>: View {
+    let content: C
+    init(@ViewBuilder _ c: () -> C) { content = c() }
+    var body: some View {
+        if #available(iOS 26.0, *) { GlassEffectContainer(spacing: 10) { content } } else { content }
     }
 }
 
@@ -55,7 +61,7 @@ struct GlassBackdrop: View {
     var body: some View {
         let dark = scheme == .dark
         let a = dark ? Color(hex: 0x1d6b74) : Color(hex: 0x9fd3d6)    // бирюза
-        let b = dark ? Color(hex: 0x2a4c96) : Color(hex: 0xb4c6f0)    // синий
+        let b = dark ? Color(hex: 0x24324a) : Color(hex: 0xb4c6f0)    // синий
         let c = dark ? Color(hex: 0x7a5420) : Color(hex: 0xf2d9b3)    // тёплый
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
@@ -70,7 +76,7 @@ struct GlassBackdrop: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .onAppear {
-            guard animated, !reduce else { return }
+            guard animated, !reduce, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
             withAnimation(.easeInOut(duration: 16).repeatForever(autoreverses: true)) { go = true }
         }
     }
@@ -78,7 +84,7 @@ struct GlassBackdrop: View {
     // Радиальный градиент вместо blur — почти бесплатно для GPU, не лагает.
     private func blob(_ c: Color, _ d: CGFloat) -> some View {
         Circle()
-            .fill(RadialGradient(colors: [c.opacity(scheme == .dark ? 0.55 : 0.75), c.opacity(0)], center: .center, startRadius: 0, endRadius: d / 2))
+            .fill(RadialGradient(colors: [c.opacity(scheme == .dark ? 0.28 : 0.6), c.opacity(0)], center: .center, startRadius: 0, endRadius: d / 2))
             .frame(width: d, height: d)
     }
 }

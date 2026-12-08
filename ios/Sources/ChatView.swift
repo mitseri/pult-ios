@@ -20,6 +20,9 @@ struct ChatView: View {
     @State private var showAccess = false
     @State private var drafts: [VyborRef] = []
     @State private var draftKey = ""
+    @State private var showLater = false
+    @State private var laterBody = ""
+    @State private var laterCount = 0
 
     private var chat: ChatItem? { store.chats.first { $0.id == chatID } }
     private var status: Store.Status { chat.map { store.status($0) } ?? .free }
@@ -30,10 +33,23 @@ struct ChatView: View {
         .navigationDestination(isPresented: $showRules) { ChatRulesView(chatID: chatID, project: chat?.project ?? "") }
         .navigationDestination(isPresented: $showSkills) { SkillPicker { s in withAnimation(.snappy) { skill = s; if text == "/" { text = "" } } } }
         .navigationDestination(item: $vybor) { v in VyborView(id: v.id) { msg in Task { await send(msg) } } }
+        .navigationDestination(isPresented: $showLater) {
+            LaterView(chatID: chatID, title: chat?.title ?? "", body0: laterBody) {
+                text = ""; attached = []; skill = nil
+            }
+        }
+        .onChange(of: showLater) { _, on in if !on { Task { await countLater() } } }
         .onChange(of: text) { old, new in if old.isEmpty && new == "/" { showSkills = true } }
-        .onChange(of: store.feedTick) { _, _ in Task { await load() } }
+        .onChange(of: store.feedTick) { _, _ in
+            // Событие чужого чата ленту этого не трогает.
+            if let s = store.feedSid, s != chatID, s != chat?.last_sid { return }
+            Task { await load() }
+        }
         .onChange(of: feed) { _, _ in Task { await checkDrafts(force: false) } }
         .onChange(of: vybor) { _, v in if v == nil { Task { await checkDrafts(force: true) } } }
+        .onChange(of: PushHub.shared.replyText) { _, _ in
+            if let t = PushHub.shared.takeReply(for: chatID) { Task { await send(t) } }
+        }
         .onChange(of: photos) { _, items in Task { await attach(items) } }
     }
 
@@ -74,6 +90,8 @@ struct ChatView: View {
         }
         .task {
             await load()
+            await countLater()
+            if let t = PushHub.shared.takeReply(for: chatID) { await send(t) }
             if store.demo, CommandLine.arguments.contains("-vybor") { vybor = VyborRef(id: "reviews", title: "") }
             if store.demo, CommandLine.arguments.contains("-access") { showAccess = true }
         }
@@ -100,6 +118,19 @@ struct ChatView: View {
     private var inputBar: some View {
         VStack(spacing: 6) {
             if !drafts.isEmpty { draftBar }
+            if laterCount > 0 {
+                HStack {
+                    Button { laterBody = ""; showLater = true } label: {
+                        Label("Запланировано: \(laterCount)", systemImage: "clock")
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .pGlass(16)
+                    }
+                    .foregroundStyle(Color.pAmber)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+            }
             if let s = skill {
                 HStack { SkillChip(s: s) { withAnimation(.snappy) { skill = nil } }; Spacer() }
                     .padding(.horizontal, 12)
@@ -135,7 +166,7 @@ struct ChatView: View {
                     .accessibilityLabel(recorder.on ? "Закончить запись" : "Голосовое")
                     if status == .working && !recorder.on {
                         Button { Task { await stop() } } label: {
-                            Image(systemName: "stop.circle.fill").font(.title).foregroundStyle(Color.pCoral)
+                            Image(systemName: "stop.circle.fill").font(.title).foregroundStyle(Color.pText)
                         }
                         .accessibilityLabel("Остановить ответ")
                     }
@@ -144,6 +175,11 @@ struct ChatView: View {
                         Image(systemName: "arrow.up.circle.fill").font(.title).foregroundStyle(Color.pText)
                     }
                     .disabled(sending || uploading > 0)
+                    .contextMenu {
+                        Button { laterBody = composed(nil); showLater = true } label: { Label("Отправить позже…", systemImage: "clock") }
+                    }
+                    .accessibilityLabel("Отправить")
+                    .accessibilityHint("Удерживай, чтобы отправить позже")
                 }
             }
             .padding(.horizontal, 10)
@@ -191,12 +227,24 @@ struct ChatView: View {
         }
     }
 
-    private func send(_ choice: String?) async {
+    /// Текст к отправке: поле + файлы + режим (или готовый выбор).
+    private func composed(_ choice: String?) -> String {
         var body = (choice ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
         if choice == nil && !attached.isEmpty {
             body = (body.isEmpty ? "Посмотри файлы." : body) + "\n\nФайлы (лежат на компе, посмотри их):\n" + attached.joined(separator: "\n")
         }
         if choice == nil, let s = skill { body = s.wrap(body) }
+        return body
+    }
+
+    private func countLater() async {
+        if store.demo { laterCount = 1; return }
+        let r: LaterReply? = try? await store.api.get("/api/later?chat=" + (chatID.addingPercentEncoding(withAllowedCharacters: .pultSafe) ?? chatID))
+        laterCount = r?.items.count ?? 0
+    }
+
+    private func send(_ choice: String?) async {
+        let body = composed(choice)
         guard !body.isEmpty else { return }
         sending = true
         defer { sending = false }
@@ -278,9 +326,8 @@ struct MessageView: View {
                     .textSelection(.enabled)
                     .foregroundStyle(m.who == "me" ? Color.pMeText : Color.pText)
                     .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(m.who == "me" ? Color.pMe : Color.pPanel.opacity(0.82))
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(m.who == "me" ? Color.clear : Color.white.opacity(0.12)))
+                    .background { if m.who == "me" { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.pMe) } }
+                    .modifier(BubbleGlass(on: m.who != "me"))
                 }
                 if let v = vy.ref {
                     Button { onVybor(v) } label: {
@@ -356,8 +403,9 @@ final class VoiceRecorder {
             try s.setCategory(.record, mode: .default)
             try s.setActive(true)
             rec = try AVAudioRecorder(url: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000,
-                                                           AVNumberOfChannelsKey: 1])
-            guard rec?.record() == true else { return "Нет доступа к микрофону." }
+                                                           AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 16000])
+            // 16 кбит/с: 4 минуты ≈ 480 КБ, с запасом влезает в один кадр моста (1 МиБ после base64).
+            guard rec?.record(forDuration: 240) == true else { return "Нет доступа к микрофону." }
             on = true
             return nil
         } catch {
@@ -371,6 +419,14 @@ final class VoiceRecorder {
         try? AVAudioSession.sharedInstance().setActive(false)
         defer { try? FileManager.default.removeItem(at: url) }
         return try? Data(contentsOf: url)
+    }
+}
+
+/// Пузырь собеседника — на стекле, свой — сплошной цвет.
+private struct BubbleGlass: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.pGlass(18) } else { content }
     }
 }
 

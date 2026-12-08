@@ -64,7 +64,7 @@ struct VyborView: View {
                 }
                 .padding(16)
             }
-            .background(Color.pBg)
+            .background { GlassBackdrop(animated: false) }
             .navigationTitle(page.title)
             .navigationBarTitleDisplayMode(.inline)
             .onDisappear { if loaded && !sent && zoom == nil { Task { await save(false) } } }
@@ -137,17 +137,14 @@ struct VyborView: View {
             }
         }
         .padding(14)
-        .background(on ? Color.pPanel : Color.pPanel.opacity(0.6))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(on ? Color.pText : Color.pLine, lineWidth: on ? 1.5 : 1))
+        .pGlass(18, tint: on ? .pBlue.opacity(0.45) : nil)
     }
 
     private func field(_ hint: String, _ b: Binding<String>, lines: ClosedRange<Int> = 1...4) -> some View {
         TextField(hint, text: b, axis: .vertical).lineLimit(lines)
             .padding(.horizontal, 12).padding(.vertical, 9)
             .foregroundStyle(Color.pText)
-            .background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.pLine))
+            .pGlass(12)
     }
 
     private func toggle(_ q: VyPage.Q, _ o: VyPage.Opt) {

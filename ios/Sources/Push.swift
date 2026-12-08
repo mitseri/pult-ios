@@ -8,11 +8,27 @@ final class PushHub {
     static let shared = PushHub()
     var token: String?
     var openChat: String?            // чат, который открыть по нажатию на уведомление
+    var replyChat: String?           // ответ, набранный прямо в уведомлении: какой чат…
+    var replyText: String?           // …и что отправить
+    var newTask: String?             // задача из Siri — открыть «Новый чат» с этим текстом
+
+    /// Забрать ответ из уведомления, если он для этого чата.
+    func takeReply(for chat: String) -> String? {
+        guard replyChat == chat, let t = replyText, !t.isEmpty else { return nil }
+        replyChat = nil; replyText = nil
+        return t
+    }
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ app: UIApplication, didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        UNUserNotificationCenter.current().delegate = self
+        let c = UNUserNotificationCenter.current()
+        c.delegate = self
+        // Кнопки в уведомлении: ответить текстом или «Продолжай» одним нажатием.
+        let reply = UNTextInputNotificationAction(identifier: "reply", title: "Ответить", options: [.foreground],
+                                                  textInputButtonTitle: "Отправить", textInputPlaceholder: "Задача для Claude")
+        let go = UNNotificationAction(identifier: "go", title: "Продолжай", options: [.foreground])
+        c.setNotificationCategories([UNNotificationCategory(identifier: "CHAT", actions: [reply, go], intentIdentifiers: [])])
         return true
     }
 
@@ -31,8 +47,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
         let chat = r.notification.request.content.userInfo["chat"] as? String
+        let text: String? = r.actionIdentifier == "go" ? "Продолжай"
+            : r.actionIdentifier == "reply" ? (r as? UNTextInputNotificationResponse)?.userText : nil
         Task { @MainActor in
-            if let chat, !chat.isEmpty { PushHub.shared.openChat = chat }
+            if let chat, !chat.isEmpty {
+                if let text { PushHub.shared.replyChat = chat; PushHub.shared.replyText = text }
+                PushHub.shared.openChat = chat
+            }
             done()
         }
     }

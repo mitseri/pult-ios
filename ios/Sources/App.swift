@@ -18,8 +18,8 @@ extension Color {
     static let pFog = dyn(0x4b5563, 0x9aa3b2)
     static let pDim = dyn(0x6a7282, 0x7d8594)
     static let pBlue = dyn(0x2563eb, 0x6b9bff)
-    static let pMe = dyn(0x141821, 0x2a3242)          // мои сообщения
-    static let pMeText = dyn(0xffffff, 0xe6e8ec)
+    static let pMe = dyn(0xdfe6f2, 0x2a3242)          // мои сообщения
+    static let pMeText = dyn(0x141821, 0xe6e8ec)
     static let pMint = dyn(0x15803d, 0x3ddc84)        // работает
     static let pAmber = dyn(0xa16207, 0xffb020)       // ждёт
     static let pCoral = dyn(0xb91c1c, 0xff5a4f)       // ошибка
@@ -98,8 +98,7 @@ struct PairView: View {
                     TextField("Код: XXXXX-XXXXX", text: $pairCode)
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
                         .font(.title3.monospaced())
-                        .padding(12).background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pLine))
+                        .padding(12).pGlass(12)
                         .submitLabel(.go)
                         .onSubmit { Task { await pairByCode() } }
                     Button("Войти") { Task { await pairByCode() } }
@@ -118,13 +117,11 @@ struct PairView: View {
                 if step == 0 {
                     TextField("имя-компа.….ts.net:8443", text: $store.address)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                        .padding(12).background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pLine))
+                        .padding(12).pGlass(12)
                 } else {
                     TextField("Код из 6 цифр", text: $code)
                         .keyboardType(.numberPad).font(.title2.monospacedDigit())
-                        .padding(12).background(Color.pPanel).clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pLine))
+                        .padding(12).pGlass(12)
                 }
                 if let error { Text(error).foregroundStyle(Color.pCoral).font(.callout) }
                 Button {
@@ -142,7 +139,7 @@ struct PairView: View {
             }
         }
         .padding(24)
-        .background(Color.pBg.ignoresSafeArea())
+        .background { GlassBackdrop() }
         .sheet(isPresented: $scanning) {
             ZStack(alignment: .top) {
                 QRScanner { text in
