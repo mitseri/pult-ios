@@ -83,6 +83,11 @@ struct PairView: View {
             if !tailscale {
                 Text("На компьютере открой программу «Пульт» и нажми «Подключить телефон». Наведи камеру на QR-код или введи код под ним.")
                     .foregroundStyle(Color.pFog)
+                Link(destination: URL(string: "https://pult-site.laau-site.workers.dev/download")!) {
+                    Label("Нет программы на компе? Скачать для Windows", systemImage: "arrow.down.circle")
+                        .font(.callout.weight(.semibold))
+                }
+                .foregroundStyle(Color.pMint)
                 if let r = store.logoutReason, error == nil { Text(r).foregroundStyle(Color.pAmber).font(.callout) }
                 if let error { Text(error).foregroundStyle(Color.pCoral).font(.callout) }
                 Button {
