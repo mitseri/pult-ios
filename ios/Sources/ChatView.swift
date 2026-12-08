@@ -25,6 +25,19 @@ struct ChatView: View {
     private var status: Store.Status { chat.map { store.status($0) } ?? .free }
 
     var body: some View {
+        screen
+        .navigationDestination(isPresented: $showAccess) { ChatAccessView(chatID: chatID) }
+        .navigationDestination(isPresented: $showRules) { ChatRulesView(chatID: chatID, project: chat?.project ?? "") }
+        .navigationDestination(isPresented: $showSkills) { SkillPicker { s in withAnimation(.snappy) { skill = s; if text == "/" { text = "" } } } }
+        .navigationDestination(item: $vybor) { v in VyborView(id: v.id) { msg in Task { await send(msg) } } }
+        .onChange(of: text) { old, new in if old.isEmpty && new == "/" { showSkills = true } }
+        .onChange(of: store.feedTick) { _, _ in Task { await load() } }
+        .onChange(of: feed) { _, _ in Task { await checkDrafts(force: false) } }
+        .onChange(of: vybor) { _, v in if v == nil { Task { await checkDrafts(force: true) } } }
+        .onChange(of: photos) { _, items in Task { await attach(items) } }
+    }
+
+    private var screen: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -64,36 +77,29 @@ struct ChatView: View {
             if store.demo, CommandLine.arguments.contains("-vybor") { vybor = VyborRef(id: "reviews", title: "") }
             if store.demo, CommandLine.arguments.contains("-access") { showAccess = true }
         }
-        .navigationDestination(isPresented: $showAccess) { ChatAccessView(chatID: chatID) }
-        .navigationDestination(isPresented: $showRules) { ChatRulesView(chatID: chatID, project: chat?.project ?? "") }
-        .navigationDestination(isPresented: $showSkills) { SkillPicker { s in withAnimation(.snappy) { skill = s; if text == "/" { text = "" } } } }
-        .onChange(of: text) { old, new in if old.isEmpty && new == "/" { showSkills = true } }
-        .navigationDestination(item: $vybor) { v in VyborView(id: v.id) { msg in Task { await send(msg) } } }
-        .onChange(of: store.feedTick) { _, _ in Task { await load() } }
-        .onChange(of: feed) { _, _ in Task { await checkDrafts(force: false) } }
-        .onChange(of: vybor) { _, v in if v == nil { Task { await checkDrafts(force: true) } } }
-        .onChange(of: photos) { _, items in Task { await attach(items) } }
+    }
+
+    private var draftBar: some View {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(drafts) { d in
+                        Button { vybor = d } label: {
+                            Label("Черновик: " + d.title, systemImage: "square.and.pencil")
+                                .font(.footnote.weight(.semibold)).lineLimit(1)
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .pGlass(16)
+                        }
+                        .foregroundStyle(Color.pText)
+                        .accessibilityHint("Открыть незаконченный выбор")
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
     }
 
     private var inputBar: some View {
         VStack(spacing: 6) {
-            if !drafts.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(drafts) { d in
-                            Button { vybor = d } label: {
-                                Label("Черновик: " + d.title, systemImage: "square.and.pencil")
-                                    .font(.footnote.weight(.semibold)).lineLimit(1)
-                                    .padding(.horizontal, 12).padding(.vertical, 8)
-                                    .pGlass(16)
-                            }
-                            .foregroundStyle(Color.pText)
-                            .accessibilityHint("Открыть незаконченный выбор")
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                }
-            }
+            if !drafts.isEmpty { draftBar }
             if let s = skill {
                 HStack { SkillChip(s: s) { withAnimation(.snappy) { skill = nil } }; Spacer() }
                     .padding(.horizontal, 12)
