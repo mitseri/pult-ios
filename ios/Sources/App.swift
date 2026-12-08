@@ -96,9 +96,10 @@ struct PairView: View {
     var body: some View {
         @Bindable var store = store
         VStack(alignment: .leading, spacing: 18) {
-            Text("Пульт Claude").font(.largeTitle.bold()).foregroundStyle(Color.pText)
+            Text("Пульт ИИ-чатов").font(.largeTitle.bold()).foregroundStyle(Color.pText)
+                .onLongPressGesture(minimumDuration: 2) { error = nil; tailscale = true }  // скрытый вход через Tailscale
             if !tailscale {
-                Text("На компьютере открой программу «Пульт» и нажми «Подключить телефон». Наведи камеру на QR-код или введи код под ним.")
+                Text("Открой программу «Пульт» на компьютере — QR-код уже в её окне. Наведи на него камеру или введи код под ним.")
                     .foregroundStyle(Color.pFog)
                 Link(destination: URL(string: "https://pult-site.laau-site.workers.dev/download")!) {
                     Label("Нет программы на компе? Скачать для Windows или Mac", systemImage: "arrow.down.circle")
@@ -139,8 +140,6 @@ struct PairView: View {
                 }
                 .buttonStyle(.bordered).disabled(busy)
                 Spacer()
-                Button("Подключиться через Tailscale") { error = nil; tailscale = true }
-                    .font(.footnote).foregroundStyle(Color.pDim)
             } else {
                 Text(step == 0 ? "Адрес компа в Tailscale, как у веб-пульта." : "Код пришёл в Telegram. Действует 5 минут.")
                     .foregroundStyle(Color.pFog)

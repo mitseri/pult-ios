@@ -142,7 +142,7 @@ final class Store {
                     let m = (error as? APIError)?.message
                     if m == "нет доступа" || m == RelayConn.unpaired {
                         self.logout()
-                        self.logoutReason = "Компьютер отвязал этот телефон. Подключи заново: на компе «Пульт» → «Подключить телефон»."
+                        self.logoutReason = "Компьютер отвязал этот телефон. Подключи заново: отсканируй QR в окне программы «Пульт» на компе."
                         return
                     }
                 }
