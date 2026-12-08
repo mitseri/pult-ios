@@ -115,9 +115,36 @@ struct ChatView: View {
             }
     }
 
+    /// Быстрые ответы одним нажатием.
+    private static let quick: [(String, String, String)] = [
+        ("Продолжай", "arrow.right.circle", "Продолжай"),
+        ("Объясни", "lightbulb", "Объясни проще, разжуй по шагам: что сделано, зачем и что это значит для меня. Без жаргона."),
+        ("Всё по очереди", "list.number", "Делай всё по очереди, по одному пункту: сделал — коротко отчитался — берёшь следующий, пока не закончишь все."),
+    ]
+
+    private var quickBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Self.quick, id: \.0) { q in
+                    Button { Task { await send(q.2) } } label: {
+                        Label(q.0, systemImage: q.1)
+                            .font(.footnote.weight(.semibold)).lineLimit(1)
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .pGlass(16)
+                    }
+                    .foregroundStyle(Color.pText)
+                    .disabled(sending)
+                    .accessibilityHint("Отправить: " + q.2)
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
     private var inputBar: some View {
         VStack(spacing: 6) {
             if !drafts.isEmpty { draftBar }
+            if text.isEmpty && attached.isEmpty && !recorder.on { quickBar }
             if laterCount > 0 {
                 HStack {
                     Button { laterBody = ""; showLater = true } label: {
