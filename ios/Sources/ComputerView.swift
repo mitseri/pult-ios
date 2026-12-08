@@ -521,13 +521,19 @@ struct ChatAccessView: View {
     let chatID: String
     @State private var full = false
     @State private var mail = false
+    @State private var send = false
+    @State private var accounts: [String] = []
+    @State private var newAcc = ""
     @State private var loaded = false
     @State private var error: String?
 
     var body: some View {
+          ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 toggle("cursorarrow.rays", "Полное управление", "Claude сам нажимает, печатает и открывает программы на компе. Видно плашку «Claude работает за компьютером».", $full, "full")
                 toggle("envelope.badge", "Вход по почте", "Сам берёт коды входа из твоей почты.", $mail, "mail")
+                toggle("paperplane", "Отправка сообщений", "По твоей просьбе сам отправит письмо или сообщение в Telegram, WhatsApp. Текст, который пишет сам, сначала покажет.", $send, "send")
+                accountsBox
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "hand.raised.fill").foregroundStyle(Color.pAmber)
                     Text("Оплату, удаление, сообщения от твоего имени и пароли — всегда спросит. Остановить: «Стоп» в чате или мышь в левый верхний угол экрана.")
@@ -535,10 +541,11 @@ struct ChatAccessView: View {
                 }
                 .padding(14).pGlass(16)
                 if let error { Text(error).font(.footnote).foregroundStyle(Color.pCoral) }
-                Spacer()
             }
             .padding(14)
+          }
             .background { GlassBackdrop(animated: false) }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Доступ к компьютеру")
             .navigationBarTitleDisplayMode(.inline)
             .task { await load() }
@@ -558,6 +565,49 @@ struct ChatAccessView: View {
         .padding(14).pGlass(16)
     }
 
+    /// Аккаунты, в которые чат может заходить сам (через сохранённые в Chrome пароли и коды из почты).
+    private var accountsBox: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "person.badge.key").font(.title3).foregroundStyle(accounts.isEmpty ? Color.pFog : Color.pMint).frame(width: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Вход в аккаунты").font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
+                    Text("Сам заходит в эти сервисы: пароль из Chrome, «Войти через Google», код из почты. Пароль сам не набирает, капчу зовёт тебя.")
+                        .font(.caption).foregroundStyle(Color.pDim).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            ForEach(accounts, id: \.self) { a in
+                HStack {
+                    Text(a).font(.subheadline).foregroundStyle(Color.pText)
+                    Spacer()
+                    Button { accounts.removeAll { $0 == a }; Task { await save("accounts", false) } } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(Color.pDim)
+                    }
+                    .accessibilityLabel("Убрать " + a)
+                }
+                .padding(.leading, 40)
+            }
+            HStack(spacing: 8) {
+                TextField("Gmail, Telegram, TikTok…", text: $newAcc)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .onSubmit(addAcc)
+                    .padding(.horizontal, 12).padding(.vertical, 8).pGlassCapsule()
+                Button("Добавить", action: addAcc).font(.footnote.weight(.semibold))
+                    .disabled(newAcc.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .padding(.leading, 40)
+        }
+        .disabled(!loaded)
+        .padding(14).pGlass(16)
+    }
+
+    private func addAcc() {
+        let a = newAcc.trimmingCharacters(in: .whitespaces)
+        guard !a.isEmpty, !accounts.contains(a), accounts.count < 20 else { return }
+        accounts.append(String(a.prefix(60))); newAcc = ""
+        Task { await save("accounts", true) }
+    }
+
     private func load() async {
         if store.demo { full = true; loaded = true; return }
         do {
@@ -565,14 +615,16 @@ struct ChatAccessView: View {
             let p = d["prefs"] as? [String: Any] ?? [:]
             full = p["full"] as? Bool ?? false
             mail = p["mail"] as? Bool ?? false
+            send = p["send"] as? Bool ?? false
+            accounts = p["accounts"] as? [String] ?? []
             loaded = true
         } catch { self.error = (error as? APIError)?.message ?? error.localizedDescription }
     }
 
     private func save(_ key: String, _ v: Bool) async {
-        do { _ = try await store.api.post("/api/prefs", ["chat": chatID, "prefs": ["full": full, "mail": mail]]) as PCOK; error = nil }
+        do { _ = try await store.api.post("/api/prefs", ["chat": chatID, "prefs": ["full": full, "mail": mail, "send": send, "accounts": accounts]]) as PCOK; error = nil }
         catch {
-            if key == "full" { full = !v } else { mail = !v }
+            switch key { case "full": full = !v; case "mail": mail = !v; case "send": send = !v; default: break }
             self.error = (error as? APIError)?.message ?? error.localizedDescription
         }
     }

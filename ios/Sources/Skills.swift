@@ -10,6 +10,8 @@ struct Skill: Identifiable, Equatable {
     let prompt: String
 
     static let all: [Skill] = [
+        Skill(id: "text", title: "Готовый текст", hint: "Ответ одним блоком с кнопкой «Скопировать»", icon: "doc.on.doc", tint: .pMint,
+              prompt: "текст:"),
         Skill(id: "analyst", title: "Аналитик", hint: "Разбор с цифрами, рисками и выводом", icon: "chart.bar.xaxis", tint: .pBlue,
               prompt: "Режим «Аналитик»: разбери задачу по шагам, опирайся на факты и цифры (чего не знаешь — так и скажи), перечисли риски и закончи одним чётким выводом."),
         Skill(id: "vybor", title: "Варианты с картинками", hint: "Страница выбора: карточки с фото", icon: "square.grid.2x2", tint: .pMint,
@@ -32,7 +34,7 @@ struct Skill: Identifiable, Equatable {
 
     func wrap(_ text: String) -> String {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if id == "rada" { return "рада: " + t }
+        if id == "rada" || id == "text" { return prompt + " " + t }
         return t.isEmpty ? prompt : prompt + "\n\n" + t
     }
 }

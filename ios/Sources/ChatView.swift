@@ -349,13 +349,17 @@ struct MessageView: View {
             let vy = VyborRef.parse(m.text ?? "")
             let parsed = Choices.parse(vy.text)
             VStack(alignment: m.who == "me" ? .trailing : .leading, spacing: 8) {
-                if !parsed.text.isEmpty {
-                Text(markdown(parsed.text))
-                    .textSelection(.enabled)
-                    .foregroundStyle(m.who == "me" ? Color.pMeText : Color.pText)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background { if m.who == "me" { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.pMe) } }
-                    .modifier(BubbleGlass(on: m.who != "me"))
+                ForEach(Array(CopyBlocks.split(parsed.text).enumerated()), id: \.offset) { _, seg in
+                    if seg.code {
+                        CopyCard(text: seg.text, plain: seg.plain)
+                    } else {
+                        Text(markdown(seg.text))
+                            .textSelection(.enabled)
+                            .foregroundStyle(m.who == "me" ? Color.pMeText : Color.pText)
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .background { if m.who == "me" { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.pMe) } }
+                            .modifier(BubbleGlass(on: m.who != "me"))
+                    }
                 }
                 if let v = vy.ref {
                     Button { onVybor(v) } label: {
@@ -396,6 +400,68 @@ struct MessageView: View {
 
     private func markdown(_ s: String) -> AttributedString {
         (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    }
+}
+
+/// Блоки ``` в ответе: текст режется на куски, блок кода — карточка с кнопкой «Скопировать».
+/// ```copy — готовый текст (письмо, пост, промпт): обычным шрифтом.
+enum CopyBlocks {
+    struct Seg { let text: String; let code: Bool; let plain: Bool }
+
+    static func split(_ text: String) -> [Seg] {
+        let parts = text.components(separatedBy: "```")
+        guard parts.count >= 3 else { return text.isEmpty ? [] : [Seg(text: text, code: false, plain: false)] }
+        var out: [Seg] = []
+        for (i, p) in parts.enumerated() {
+            if i % 2 == 0 || i == parts.count - 1 {
+                let t = (i % 2 == 0 ? p : "```" + p).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { out.append(Seg(text: t, code: false, plain: false)) }
+            } else {
+                let nl = p.firstIndex(of: "\n")
+                let lang = nl.map { p[..<$0].trimmingCharacters(in: .whitespaces) } ?? ""
+                let body = (nl.map { String(p[p.index(after: $0)...]) } ?? p).trimmingCharacters(in: .newlines)
+                out.append(Seg(text: body, code: true, plain: lang == "copy"))
+            }
+        }
+        return out
+    }
+}
+
+private struct CopyCard: View {
+    let text: String
+    let plain: Bool
+    @State private var done = false
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            Text(text)
+                .font(plain ? .body : .footnote.monospaced())
+                .foregroundStyle(Color.pText)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                Button {
+                    UIPasteboard.general.string = text
+                    done = true
+                    Task { try? await Task.sleep(for: .seconds(1.5)); done = false }
+                } label: {
+                    Label(done ? "Скопировано" : "Скопировать", systemImage: done ? "checkmark" : "doc.on.doc")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Color.pText)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .pGlassCapsule(interactive: true)
+                }
+                .buttonStyle(GlassPress())
+                ShareLink(item: text) {
+                    Label("Отправить", systemImage: "square.and.arrow.up")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Color.pText)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .pGlassCapsule(interactive: true)
+                }
+                .buttonStyle(GlassPress())
+            }
+        }
+        .padding(12)
+        .pGlass(16)
     }
 }
 

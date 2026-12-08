@@ -571,7 +571,7 @@ def move(pr, text):
         return
     new = str(uuid.uuid4())
     prev = OWN["chats"].get(pr.sid) or {}
-    OWN["chats"][new] = {**{k: prev[k] for k in ("project", "name", "themes", "effort", *prefs.FLAGS) if k in prev},
+    OWN["chats"][new] = {**{k: prev[k] for k in ("project", "name", "themes", "effort", *prefs.FLAGS, *prefs.LISTS) if k in prev},
                          "model": pr.model, "born": time.time(), "from": pr.sid, "cwd": pr.cwd}
     project_hint[new] = project_hint.get(pr.sid, "")
     try:

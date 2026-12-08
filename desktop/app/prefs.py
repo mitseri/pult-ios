@@ -5,8 +5,9 @@ from pathlib import Path
 OWN_FILE = Path(__file__).resolve().parent / "own.json"
 MODELS = {"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5", "fable": "claude-fable-5-2", "haiku": "claude-haiku-5-5"}
 EFFORTS = ("", "low", "medium", "high", "xhigh", "max")      # "" — как решит сама программа
-FLAGS = ("full", "mail")
-DEFAULT = {"model": "sonnet", "effort": "", "full": False, "mail": False}
+FLAGS = ("full", "mail", "send")
+LISTS = ("accounts",)                 # списки строк: аккаунты для входа
+DEFAULT = {"model": "sonnet", "effort": "", "full": False, "mail": False, "send": False, "accounts": []}
 
 
 def clean(d):
@@ -20,6 +21,9 @@ def clean(d):
     for k in FLAGS:
         if isinstance(d.get(k), bool):
             out[k] = d[k]
+    for k in LISTS:
+        if isinstance(d.get(k), list):
+            out[k] = [str(x).strip()[:60] for x in d[k] if isinstance(x, str) and x.strip()][:20]
     return out
 
 
