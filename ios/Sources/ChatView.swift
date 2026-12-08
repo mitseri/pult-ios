@@ -18,6 +18,8 @@ struct ChatView: View {
     @State private var showSkills = false
     @State private var showRules = false
     @State private var showAccess = false
+    @State private var drafts: [VyborRef] = []
+    @State private var draftKey = ""
 
     private var chat: ChatItem? { store.chats.first { $0.id == chatID } }
     private var status: Store.Status { chat.map { store.status($0) } ?? .free }
@@ -68,11 +70,30 @@ struct ChatView: View {
         .onChange(of: text) { old, new in if old.isEmpty && new == "/" { showSkills = true } }
         .navigationDestination(item: $vybor) { v in VyborView(id: v.id) { msg in Task { await send(msg) } } }
         .onChange(of: store.feedTick) { _, _ in Task { await load() } }
+        .onChange(of: feed) { _, _ in Task { await checkDrafts(force: false) } }
+        .onChange(of: vybor) { _, v in if v == nil { Task { await checkDrafts(force: true) } } }
         .onChange(of: photos) { _, items in Task { await attach(items) } }
     }
 
     private var inputBar: some View {
         VStack(spacing: 6) {
+            if !drafts.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(drafts) { d in
+                            Button { vybor = d } label: {
+                                Label("Черновик: " + d.title, systemImage: "square.and.pencil")
+                                    .font(.footnote.weight(.semibold)).lineLimit(1)
+                                    .padding(.horizontal, 12).padding(.vertical, 8)
+                                    .pGlass(16)
+                            }
+                            .foregroundStyle(Color.pText)
+                            .accessibilityHint("Открыть незаконченный выбор")
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                }
+            }
             if let s = skill {
                 HStack { SkillChip(s: s) { withAnimation(.snappy) { skill = nil } }; Spacer() }
                     .padding(.horizontal, 12)
@@ -123,6 +144,31 @@ struct ChatView: View {
     }
 
     // MARK: действия
+
+    /// Незаконченные страницы выбора из этого чата: что-то отмечено, но «Готово» не нажато.
+    private func checkDrafts(force: Bool) async {
+        if store.demo { drafts = [VyborRef(id: "reviews", title: "Блок отзывов")]; return }
+        var seen = Set<String>(), refs: [VyborRef] = []
+        for m in feed.reversed() {
+            if let r = VyborRef.parse(m.text ?? "").ref, seen.insert(r.id).inserted { refs.append(r) }
+        }
+        let key = refs.map(\.id).joined(separator: ",")
+        if !force && key == draftKey { return }
+        draftKey = key
+        var out: [VyborRef] = []
+        for r in refs.prefix(10) {
+            guard let obj = try? await store.api.json("/api/vybor?id=" + (r.id.addingPercentEncoding(withAllowedCharacters: .pultSafe) ?? r.id)) else { continue }
+            let a = obj["answer"] as? [String: Any] ?? [:]
+            if a["done"] as? Bool == true { continue }
+            let picked = (a["picked"] as? [String: [String]] ?? [:]).values.contains { !$0.isEmpty }
+            let texts = Array((a["edits"] as? [String: String] ?? [:]).values) + Array((a["own"] as? [String: String] ?? [:]).values) + [a["comment"] as? String ?? ""]
+            let typed = texts.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            guard picked || typed else { continue }
+            let title = (obj["page"] as? [String: Any])?["title"] as? String
+            out.append(VyborRef(id: r.id, title: title ?? r.title))
+        }
+        drafts = out
+    }
 
     private func load() async {
         if store.demo { feed = Demo.feed; return }
