@@ -127,14 +127,17 @@ struct ChatView: View {
                     .padding(.horizontal, 12).padding(.vertical, 9)
                     .foregroundStyle(Color.pText)
                     .pGlass(20)
-                if status == .working && text.isEmpty {
-                    Button { Task { await stop() } } label: {
-                        Image(systemName: "stop.circle.fill").font(.title).foregroundStyle(Color.pCoral)
-                    }
-                } else if text.isEmpty && attached.isEmpty && skill == nil {
+                if text.isEmpty && attached.isEmpty && skill == nil {
                     Button { Task { await voice() } } label: {
-                        Image(systemName: recorder.on ? "stop.circle.fill" : "mic.circle.fill").font(.title)
-                            .foregroundStyle(recorder.on ? Color.pCoral : Color.pText)
+                        Image(systemName: recorder.on ? "checkmark.circle.fill" : "mic.circle.fill").font(.title)
+                            .foregroundStyle(recorder.on ? Color.pMint : Color.pText)
+                    }
+                    .accessibilityLabel(recorder.on ? "Закончить запись" : "Голосовое")
+                    if status == .working && !recorder.on {
+                        Button { Task { await stop() } } label: {
+                            Image(systemName: "stop.circle.fill").font(.title).foregroundStyle(Color.pCoral)
+                        }
+                        .accessibilityLabel("Остановить ответ")
                     }
                 } else {
                     Button { Task { await send(nil) } } label: {
@@ -243,7 +246,10 @@ struct ChatView: View {
         do {
             struct R: Decodable { var text: String? }
             let r: R = try await store.api.raw("/api/voice", data, ctype: "audio/mp4")
-            text = (text.isEmpty ? "" : text + " ") + (r.text ?? "")
+            let said = (r.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            text = (text.isEmpty ? "" : text + " ") + said
+            // Пока Claude отвечает — надиктованная задача сразу уходит в очередь.
+            if status == .working && !said.isEmpty && attached.isEmpty && skill == nil { await send(nil) }
         } catch {
             self.error = error.localizedDescription
         }
