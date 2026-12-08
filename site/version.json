@@ -1,0 +1,6 @@
+{
+  "version": "1.0.0",
+  "win": "https://github.com/mitseri/pult-ios/releases/latest/download/Pult-Setup.exe",
+  "mac_arm": "https://github.com/mitseri/pult-ios/releases/latest/download/Pult-Mac-arm64.dmg",
+  "mac_intel": "https://github.com/mitseri/pult-ios/releases/latest/download/Pult-Mac-intel.dmg"
+}

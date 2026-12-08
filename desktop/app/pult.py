@@ -158,6 +158,10 @@ class Window:
         tk.Label(r, text="Пульт ИИ-чатов", font=self.f["h"], bg=BG, fg=FG).pack(anchor="w", pady=(20, 2), **pad)
         self.status = tk.Label(r, text="", font=self.f["s"], bg=BG, fg=MUTED, justify="left", wraplength=330)
         self.status.pack(anchor="w", **pad)
+        self.upd = tk.Button(r, text="", font=self.f["t"], command=self.do_update, relief="flat", bg=ACCENT,
+                             fg="#ffffff", activebackground=ACCENT, activeforeground="#ffffff",
+                             padx=14, pady=6, borderwidth=0)
+        self._upd_info = None
 
         self.steps = tk.Frame(r, bg=BG)
         self.steps.pack(fill="x", pady=(14, 0), **pad)
@@ -180,7 +184,10 @@ class Window:
         self.phones = tk.Frame(r, bg=BG)
         self.phones.pack(fill="x", **pad)
         tk.Button(r, text="Выключить программу", font=self.f["s"], command=self.quit, relief="flat", bg=BG,
-                  fg=MUTED, activebackground=BG, borderwidth=0).pack(pady=(14, 16))
+                  fg=MUTED, activebackground=BG, borderwidth=0).pack(pady=(14, 2))
+        from version import VERSION
+        tk.Label(r, text=f"Версия {VERSION}", font=self.f["s"], bg=BG, fg=MUTED).pack(pady=(0, 14))
+        self.root.after(5000, self.check_update)
 
         self.new_qr()
         self.refresh()
@@ -203,6 +210,44 @@ class Window:
 
     def quit(self):
         os._exit(0)
+
+    # обновления
+    def check_update(self):
+        def work():
+            import update
+            try:
+                info = update.check()
+            except Exception as e:                 # нет сети — попробуем позже
+                print("update check:", type(e).__name__, flush=True)
+                info = None
+            self.root.after(0, lambda: self.show_update(info))
+        threading.Thread(target=work, daemon=True, name="update").start()
+        self.root.after(6 * 3600 * 1000, self.check_update)
+
+    def show_update(self, info):
+        self._upd_info = info
+        if info and not self.upd.winfo_ismapped():
+            self.upd.configure(text=f"Обновить до версии {info['version']}", state="normal")
+            self.upd.pack(anchor="w", padx=24, pady=(10, 0), after=self.status)
+
+    def do_update(self):
+        info = self._upd_info
+        if not info:
+            return
+        self.upd.configure(text="Скачиваю обновление…", state="disabled")
+
+        def work():
+            import update
+            try:
+                if update.install(info):
+                    self.root.after(1500, self.quit)
+                else:
+                    self.root.after(0, lambda: self.upd.configure(
+                        text="Открой скачанный файл и перетащи Пульт в Программы", state="normal"))
+            except Exception as e:
+                msg = f"Не скачалось ({type(e).__name__}) — ещё раз"
+                self.root.after(0, lambda: self.upd.configure(text=msg, state="normal"))
+        threading.Thread(target=work, daemon=True).start()
 
     # действия
     def new_qr(self):

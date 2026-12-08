@@ -43,3 +43,13 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/IM Pult.exe /F"; Flags: runhidden;
 [Registry]
 ; автозапуск программа ставит сама; при удалении убираем его
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Pult"; Flags: uninsdeletevalue dontcreatekey
+
+[Code]
+// перед установкой закрываем старую программу и её служебный процесс (обновление поверх)
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}	askkill.exe'), '/IM Pult.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(800);
+  Result := '';
+end;

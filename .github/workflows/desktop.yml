@@ -21,7 +21,9 @@ jobs:
       - run: pip install -r desktop/requirements.txt
       - name: PyInstaller
         working-directory: desktop/app
-        run: python -m PyInstaller --noconfirm --windowed --onedir --name Pult --icon ../pack/pult.ico --distpath ../dist --workpath ../build pult.py
+        run: |
+          (Get-Content version.py) -replace '"1.0.0"', "`"$env:PULT_VER`"" | Set-Content version.py
+          python -m PyInstaller --noconfirm --windowed --onedir --name Pult --icon ../pack/pult.ico --distpath ../dist --workpath ../build pult.py
       - name: Smoke test
         shell: bash
         run: |
@@ -52,6 +54,7 @@ jobs:
       - name: PyInstaller
         working-directory: desktop/app
         run: |
+          sed -i '' "s/\"1.0.0\"/\"$PULT_VER\"/" version.py
           python -m PyInstaller --noconfirm --windowed --onedir --name Pult --icon ../pack/pult_1024.png \
             --osx-bundle-identifier ua.pultclaude.desktop --distpath ../dist --workpath ../build pult.py
           P=../dist/Pult.app/Contents/Info.plist
