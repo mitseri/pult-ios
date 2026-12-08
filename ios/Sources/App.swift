@@ -43,7 +43,7 @@ struct PultApp: App {
                     // подписка обязательна; пока товар не заведён в App Store — пускаем
                     if !CommandLine.arguments.contains("-paywall") && (store.demo || subs.active || (subs.checked && subs.product == nil)) {
                         ChatListView()
-                    } else if subs.checked {
+                    } else if subs.checked || CommandLine.arguments.contains("-paywall") {
                         NavigationStack { PaywallView() }
                     } else {
                         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.pBg)
