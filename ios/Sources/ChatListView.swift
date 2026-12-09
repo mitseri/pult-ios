@@ -4,6 +4,9 @@ struct ChatListView: View {
     @Environment(Store.self) private var store
     @AppStorage("layout") private var layout = "tiles"   // tiles / panel
     @AppStorage("theme") private var theme = "system"
+    @AppStorage("listMode") private var mode = "projects"   // projects / mine / all
+    @AppStorage("favChats") private var favRaw = ""
+    @State private var openGroups: Set<String> = []
     @State private var askUnpair = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var path: [String] = []
@@ -21,7 +24,8 @@ struct ChatListView: View {
                     }
                     if store.demo && !CommandLine.arguments.contains("-demo") { DemoBanner() }
                     Summary()
-                    if layout == "tiles" { tiles } else { panel }
+                    modePicker
+                    content
                 }
                 .padding(.bottom, 20)
             }
@@ -96,25 +100,105 @@ struct ChatListView: View {
         } label: { Image(systemName: "slider.horizontal.3") }
     }
 
-    private var tiles: some View {
-        GlassGroup {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
-                ForEach(store.chats) { c in
-                    NavigationLink(value: c.id) { ChatTile(chat: c) }.buttonStyle(GlassPress()).pScroll3D()
-                }
-            }
+    // MARK: - Проекты / Мои / Все
+
+    private var favs: Set<String> { Set(favRaw.split(separator: ",").map(String.init)) }
+    private func toggleFav(_ id: String) {
+        var f = favs
+        if f.contains(id) { f.remove(id) } else { f.insert(id) }
+        favRaw = f.sorted().joined(separator: ",")
+    }
+
+    private var modePicker: some View {
+        Picker("Показ", selection: $mode.animation(.snappy)) {
+            Text("Проекты").tag("projects")
+            Text("Мои").tag("mine")
+            Text("Все").tag("all")
         }
+        .pickerStyle(.segmented)
         .padding(.horizontal, 16)
     }
 
-    private var panel: some View {
-        LazyVStack(spacing: 0) {
-            ForEach(store.chats) { c in
-                NavigationLink(value: c.id) { ChatRow(chat: c) }.buttonStyle(GlassPress())
-                Rectangle().fill(Color.pLine).frame(height: 1)
+    @ViewBuilder private var content: some View {
+        if mode == "projects" {
+            groups
+        } else {
+            let list = mode == "mine" ? store.chats.filter { favs.contains($0.id) } : store.chats
+            if list.isEmpty {
+                Text("Здесь пока пусто. Зажми любой чат и выбери «В мои» — он появится в этой вкладке.")
+                    .font(.footnote).foregroundStyle(Color.pDim).padding(.horizontal, 20).padding(.top, 8)
+            } else {
+                chatList(list)
             }
         }
-        .overlay(alignment: .top) { Rectangle().fill(Color.pLine).frame(height: 1) }
+    }
+
+    private var groups: some View {
+        let d = Dictionary(grouping: store.chats) { ($0.project ?? "").isEmpty ? "Без проекта" : $0.project! }
+        var latest: [String: Double] = [:]
+        for (k, v) in d { latest[k] = v.map { $0.last_at ?? 0 }.max() ?? 0 }
+        let names = d.keys.sorted { (latest[$0] ?? 0) > (latest[$1] ?? 0) }
+        return LazyVStack(spacing: 8) {
+            ForEach(names, id: \.self) { name in
+                let items = d[name]!
+                let isOpen = openGroups.contains(name)
+                VStack(spacing: 0) {
+                    Button {
+                        withAnimation(.snappy) { if isOpen { openGroups.remove(name) } else { openGroups.insert(name) } }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: isOpen ? "folder.fill" : "folder").foregroundStyle(Color.pBlue)
+                            Text(name).font(.body.weight(.semibold)).foregroundStyle(Color.pText).lineLimit(1)
+                            Spacer(minLength: 6)
+                            let busy = items.filter { store.status($0) != .free }.count
+                            if busy > 0 { Circle().fill(Color.pMint).frame(width: 7, height: 7) }
+                            if items.contains(where: { store.unread($0) }) { Circle().fill(Color.pBlue).frame(width: 7, height: 7) }
+                            Text("\(items.count)").font(.caption.monospacedDigit()).foregroundStyle(Color.pDim)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Color.pDim)
+                                .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if isOpen {
+                        chatList(items).padding(.bottom, 10)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .pGlass(18)
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    @ViewBuilder private func chatList(_ list: [ChatItem]) -> some View {
+        if layout == "tiles" {
+            GlassGroup {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
+                    ForEach(list) { c in
+                        NavigationLink(value: c.id) { ChatTile(chat: c, fav: favs.contains(c.id)) }.buttonStyle(GlassPress()).pScroll3D()
+                            .contextMenu { favButton(c) }
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+        } else {
+            LazyVStack(spacing: 0) {
+                ForEach(list) { c in
+                    NavigationLink(value: c.id) { ChatRow(chat: c, fav: favs.contains(c.id)) }.buttonStyle(GlassPress())
+                        .contextMenu { favButton(c) }
+                    Rectangle().fill(Color.pLine).frame(height: 1)
+                }
+            }
+            .overlay(alignment: .top) { Rectangle().fill(Color.pLine).frame(height: 1) }
+        }
+    }
+
+    private func favButton(_ c: ChatItem) -> some View {
+        Button { toggleFav(c.id) } label: {
+            Label(favs.contains(c.id) ? "Убрать из «Мои»" : "В мои", systemImage: favs.contains(c.id) ? "star.slash" : "star")
+        }
     }
 }
 
@@ -340,6 +424,7 @@ struct StatusBadge: View {
 struct ChatTile: View {
     @Environment(Store.self) private var store
     let chat: ChatItem
+    var fav = false
 
     var body: some View {
         let st = store.status(chat)
@@ -348,6 +433,7 @@ struct ChatTile: View {
                 Text(chat.project ?? "").font(.caption2).foregroundStyle(Color.pDim).lineLimit(1)
                 Spacer(minLength: 2)
                 Text(ago(chat.last_at)).font(.caption2.monospacedDigit()).foregroundStyle(Color.pDim).lineLimit(1).fixedSize()
+                if fav { Image(systemName: "star.fill").font(.caption2).foregroundStyle(Color.pAmber) }
                 if (chat.pin ?? 0) > 0 { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.pDim) }
                 if store.unread(chat) { Circle().fill(Color.pBlue).frame(width: 8, height: 8) }
             }
@@ -368,6 +454,7 @@ struct ChatTile: View {
 struct ChatRow: View {
     @Environment(Store.self) private var store
     let chat: ChatItem
+    var fav = false
 
     var body: some View {
         let st = store.status(chat)
@@ -376,6 +463,7 @@ struct ChatRow: View {
                 .padding(.top, 6)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
+                    if fav { Image(systemName: "star.fill").font(.caption2).foregroundStyle(Color.pAmber) }
                     if (chat.pin ?? 0) > 0 { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.pDim) }
                     Text(chat.title ?? "Без названия").font(.body.weight(.semibold)).foregroundStyle(Color.pText).lineLimit(1)
                     Spacer(minLength: 4)
