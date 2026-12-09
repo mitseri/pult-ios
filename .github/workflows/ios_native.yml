@@ -78,6 +78,7 @@ jobs:
           fi
           xcrun simctl list devices available | grep iPhone > shots/devices.txt
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: shots
           path: ios/shots
