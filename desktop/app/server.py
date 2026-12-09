@@ -151,7 +151,7 @@ POST = {"/api/read": mark_read,
 PAIR = {}                   # вход по коду из Telegram был только в личном пульте
 
 
-BIG = {"/api/rules/save", "/api/send", "/api/new", "/api/vybor", "/api/screen/text"}
+BIG = {"/api/rules/save", "/api/rules/pc", "/api/send", "/api/new", "/api/vybor", "/api/screen/text"}
 
 
 class Handler(BaseHTTPRequestHandler):

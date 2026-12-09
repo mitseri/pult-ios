@@ -98,7 +98,7 @@ def edit(con, d):
 def project_rename(con, d):
     """Переименовать проект: всем его чатам ставится новое имя проекта."""
     old, new = str(d.get("from") or ""), re.sub(r"\s+", " ", str(d.get("to") or "")).strip()[:60]
-    if not new:
+    if not new or not old.strip():
         raise ValueError("Название не может быть пустым.")
     ids = [r["id"] for r in con.execute("SELECT id FROM chats WHERE project=? AND trash=0", (old,))]
     for cid in ids:
