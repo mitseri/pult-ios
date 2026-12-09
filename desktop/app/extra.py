@@ -1,5 +1,7 @@
 """Фото и видео из переписки, голосовые, лимит Claude и загрузка компа."""
 import json
+import time
+import sys
 import os
 import re
 import shutil
@@ -85,11 +87,68 @@ def voice(rfile, n, ctype):
 
 
 # ---------- лимит ----------
-def limits(_=None):
+_live = {"at": 0.0, "d": None}
+
+
+def _oauth_token():
+    """Токен входа Claude Code: файл (Windows/Linux) или связка ключей macOS."""
+    p = Path.home() / ".claude" / ".credentials.json"
+    raw = None
     try:
-        d = json.loads(LIMITS.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        d = {}
+        raw = p.read_text(encoding="utf-8")
+    except OSError:
+        if sys.platform == "darwin":
+            try:
+                raw = subprocess.run(["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
+                                     capture_output=True, text=True, timeout=5).stdout
+            except (OSError, subprocess.SubprocessError):
+                raw = None
+    try:
+        return json.loads(raw)["claudeAiOauth"]["accessToken"]
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
+def _live_limits():
+    """Реальный лимит с сервера Anthropic — те же цифры, что в самом Claude. Не чаще раза в минуту."""
+    now = time.time()
+    if now - _live["at"] < 60:
+        return _live["d"]
+    _live["at"] = now
+    tok = _oauth_token()
+    if not tok:
+        return _live["d"]
+    try:
+        import urllib.request
+        from datetime import datetime
+        req = urllib.request.Request("https://api.anthropic.com/api/oauth/usage", headers={
+            "Authorization": "Bearer " + tok, "anthropic-beta": "oauth-2025-04-20", "User-Agent": "claude-code/2.0"})
+        j = json.load(urllib.request.urlopen(req, timeout=10))
+        out = {"at": now}
+        for k in ("five_hour", "seven_day"):
+            w = j.get(k) or {}
+            if w.get("utilization") is not None:
+                out[k] = {"used_percentage": round(float(w["utilization"])),
+                          "resets_at": datetime.fromisoformat(w["resets_at"]).timestamp() if w.get("resets_at") else None}
+        if len(out) > 1:
+            _live["d"] = out
+            try:
+                LIMITS.write_text(json.dumps(out), encoding="utf-8")
+            except OSError:
+                pass
+    except Exception:
+        pass
+    return _live["d"]
+
+
+def limits(_=None):
+    d = _live_limits()
+    if not d:
+        try:
+            d = json.loads(LIMITS.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+    d = dict(d)
     try:   # загрузка ПК — для полосы состояния в телефоне
         import psutil
         d["pc"] = {"cpu": round(psutil.cpu_percent(0.15)), "ram": round(psutil.virtual_memory().percent)}

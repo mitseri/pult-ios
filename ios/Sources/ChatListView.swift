@@ -200,11 +200,11 @@ struct Summary: View {
             }
         }
         .task(id: open) {
-            // свёрнуто — читаем раз; раскрыто — каждые 5 секунд
+            // свёрнуто — раз в минуту; раскрыто — каждые 5 секунд
             repeat {
                 if let l = await LimitsReply.load(store) { lim = l }
-                if !open || store.demo { break }
-                try? await Task.sleep(for: .seconds(5))
+                if store.demo { break }
+                try? await Task.sleep(for: .seconds(open ? 5 : 60))
             } while !Task.isCancelled
         }
         .pGlass(20)
