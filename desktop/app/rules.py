@@ -190,20 +190,44 @@ def pc_rules():
         except OSError:
             continue
         first = next((ln.lstrip("# ").strip() for ln in text.splitlines() if ln.strip()), pid)
-        out.append({"id": pid, "title": "Общие правила (CLAUDE.md)" if pid == "CLAUDE" else first[:80] or pid, "file": f.name, "text": text[:60000]})
+        out.append({"id": pid, "title": "Общие правила (CLAUDE.md)" if pid == "CLAUDE" else first[:80] or pid, "file": f.name, "text": text[:PC_MAX], "ver": _ver(f), "ro": len(text) > PC_MAX})
     return out
 
 
+PC_MAX = 60000
+
+
+def _ver(f):
+    try:
+        return str(f.stat().st_mtime_ns)
+    except OSError:
+        return ""
+
+
 def save_pc(d):
+    """Перед записью — копия в ~/.claude/rules_history (последние 20), запись целиком через временный файл."""
+    import os
+    import time
     f = _pc_file(str(d.get("id") or ""))
     text = str(d.get("text") or "")
     if f is None or not f.is_file():
         raise ValueError("Нет такого файла правил.")
-    if not text.strip() or len(text) > 60000:
+    if not text.strip() or len(text) > PC_MAX:
         raise ValueError("Пустой или слишком длинный текст.")
-    f.with_suffix(".md.bak").write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
-    f.write_text(text, encoding="utf-8")
-    return {"ok": True}
+    old = f.read_text(encoding="utf-8")
+    if len(old) > PC_MAX:
+        raise ValueError("Файл слишком большой для правки с телефона, открой его на компьютере.")
+    if d.get("ver") and str(d["ver"]) != _ver(f):
+        raise ValueError("Файл на компьютере изменился. Закрой и открой правило заново.")
+    hist = CLAUDE_HOME / "rules_history"
+    hist.mkdir(exist_ok=True)
+    (hist / f"{f.stem}-{time.strftime('%Y%m%d-%H%M%S')}.md").write_text(old, encoding="utf-8")
+    for x in sorted(hist.glob(f"{f.stem}-*.md"))[:-20]:
+        x.unlink(missing_ok=True)
+    tmp = f.with_suffix(".md.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, f)
+    return {"ok": True, "ver": _ver(f)}
 
 
 def save_rule(d):

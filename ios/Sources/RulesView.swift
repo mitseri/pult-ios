@@ -27,6 +27,8 @@ struct PCRule: Decodable, Identifiable, Hashable {
     var title: String
     var file: String?
     var text: String
+    var ver: String?
+    var ro: Bool?
 }
 
 struct RulesReply: Decodable { var items: [Rule]; var pc: [PCRule]? }
@@ -43,9 +45,9 @@ enum RulesAPI {
         let r: RulesReply = try await store.api.get("/api/rules")
         return (r.items, r.pc ?? [])
     }
-    static func savePC(_ store: Store, id: String, text: String) async throws {
+    static func savePC(_ store: Store, id: String, text: String, ver: String?) async throws {
         struct R: Decodable { var ok: Bool? }
-        let _: R = try await store.api.post("/api/rules/pc", ["id": id, "text": text])
+        let _: R = try await store.api.post("/api/rules/pc", ["id": id, "text": text, "ver": ver ?? ""])
     }
     @discardableResult
     static func save(_ store: Store, _ r: Rule) async throws -> String {
@@ -322,12 +324,14 @@ struct PCRuleEditor: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 8) {
                 TextEditor(text: $text).font(.system(.footnote, design: .monospaced)).padding(.horizontal, 8)
+                if rule.ro == true { Text("Файл большой — на телефоне показано начало, сохранять нельзя. Открой его на компьютере.").font(.footnote).foregroundStyle(Color.pAmber).padding(.horizontal, 16) }
+                else { Text("При сохранении на компьютере появится окно «Разрешить». Старая версия останется в папке rules_history.").font(.footnote).foregroundStyle(Color.pFog).padding(.horizontal, 16) }
                 if let error { Text(error).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal, 16) }
             }
             .navigationTitle(rule.title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { Task { await save() } }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { Task { await save() } }.disabled(busy || rule.ro == true) }
             }
             .onAppear { text = rule.text }
         }
@@ -335,7 +339,7 @@ struct PCRuleEditor: View {
 
     private func save() async {
         busy = true; defer { busy = false }
-        do { try await RulesAPI.savePC(store, id: rule.id, text: text); await saved(); dismiss() }
+        do { try await RulesAPI.savePC(store, id: rule.id, text: text, ver: rule.ver); await saved(); dismiss() }
         catch { self.error = error.localizedDescription }
     }
 }

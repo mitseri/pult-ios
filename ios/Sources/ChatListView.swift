@@ -243,8 +243,9 @@ struct Summary: View {
     @State private var open = CommandLine.arguments.contains("-status")   // -status: раскрыто для скриншота сборки
 
     var body: some View {
-        let st = store.chats.map { store.status($0) }
-        let busy = store.chats.filter { store.status($0) != .free }
+        let live = store.chats.filter { ($0.archive ?? 0) == 0 }
+        let st = live.map { store.status($0) }
+        let busy = live.filter { store.status($0) != .free }
         VStack(spacing: 0) {
             Button { withAnimation(.snappy) { open.toggle() } } label: {
                 HStack(spacing: 12) {

@@ -407,11 +407,12 @@ class Link:
             o = d.get("opts") or {}
             if o.get(kind) is False:
                 continue
-            body = (plain or template) if o.get("preview", True) else template
+            show = bool(o.get("preview", False))     # по умолчанию через релей и Apple идёт только «Готово», без названия и текста
+            body = (plain or template) if show else template
             quiet = in_quiet(o)
-            groups.setdefault((body, quiet), []).append(d["push"])
-        for (body, quiet), toks in groups.items():
-            await self.ws.send(json.dumps({"t": "push", "tok": toks, "title": title, "body": body[:200],
+            groups.setdefault((title if show else "Пульт", body, quiet), []).append(d["push"])
+        for (ttl, body, quiet), toks in groups.items():
+            await self.ws.send(json.dumps({"t": "push", "tok": toks, "title": ttl, "body": body[:200],
                                            "chat": chat.get("id", ""), "cat": cat, "quiet": quiet}, ensure_ascii=False))
 
     def push_result(self, o):

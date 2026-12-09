@@ -181,7 +181,7 @@ final class Store {
         do {
             let r: ChatsReply = try await api.get("/api/chats")
             if let items = r.items {
-                chats = items.filter { ($0.archive ?? 0) == 0 }
+                chats = items
                     .sorted { (($0.pin ?? 0), $0.last_at ?? 0) > (($1.pin ?? 0), $1.last_at ?? 0) }
             }
             if let s = r.state { rev = s.rev }

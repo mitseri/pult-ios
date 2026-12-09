@@ -3,6 +3,7 @@
 Запуск: python core2\\server.py   (слушает только 127.0.0.1:8790; другие устройства — через tailscale serve, порт 8443)
 Старый пульт (порт 8787) не трогает; журналы и desk_meta.json только читает.
 """
+import access
 import gzip
 import hashlib
 import json
@@ -149,6 +150,27 @@ POST = {"/api/read": mark_read,
         "/api/fs": pcctl.act, "/api/power": pcctl.power,
         "/api/later": work.later_add, "/api/later/del": work.later_del}
 PAIR = {}                   # вход по коду из Telegram был только в личном пульте
+
+
+def gate(path, fn):
+    """Для запросов с телефона: опасное — только после «Разрешить» в окне на компьютере."""
+    kinds = {"/api/rules/pc": ("rules", "Телефон хочет изменить файл правил Claude на этом компьютере."),
+             "/api/power": ("power", "Телефон хочет заблокировать, усыпить или выключить компьютер."),
+             "/api/screen/ctrl": ("screen", "Телефон хочет управлять мышью и клавиатурой этого компьютера."),
+             "/api/fs": ("fs", "Телефон хочет открыть или удалить файл на этом компьютере.")}
+    if path not in kinds:
+        return fn
+    kind, text = kinds[path]
+
+    def run(d):
+        if path == "/api/fs" and d.get("a") not in ("open", "trash"):
+            return fn(d)
+        if path == "/api/screen/ctrl" and d.get("on") is not True:
+            return fn(d)
+        if not access.confirm(kind, text):
+            raise ValueError("Не разрешено на компьютере.")
+        return fn(d)
+    return run
 
 
 BIG = {"/api/rules/save", "/api/rules/pc", "/api/send", "/api/new", "/api/vybor", "/api/screen/text"}
@@ -357,6 +379,8 @@ class Handler(BaseHTTPRequestHandler):
         fn = POST.get(path)
         if not fn:
             return self.js({"error": "нет такой команды"}, 404, keep=False)
+        if (self.headers.get("User-Agent") or "").startswith("PultLink"):
+            fn = gate(path, fn)
         self.run_cmd(path, fn, n)
 
     def run_cmd(self, path, fn, n):
@@ -381,7 +405,7 @@ def main():
     except OSError:
         sys.exit(f"Порт {PORT} занят — ядро уже запущено?")
     srv.daemon_threads = True
-    notify.log = screen.log = pair.log = extra.log = swr.log = work.log = log
+    access.log = notify.log = screen.log = pair.log = extra.log = swr.log = work.log = log
     indexer.start()
     screen.start()
     bridge.start()

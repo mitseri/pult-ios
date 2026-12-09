@@ -20,6 +20,9 @@ _mac_timer = {"t": None}
 pending = {"off": False}
 
 
+RUNNABLE = {".exe", ".bat", ".cmd", ".com", ".scr", ".msi", ".lnk", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".jar", ".reg", ".cpl", ".url", ".app", ".command", ".sh", ".py", ".pyw", ".dll", ".appref-ms"}
+
+
 def log(msg):
     try:
         with open(DATA / "core.log", "a", encoding="utf-8") as f:
@@ -111,6 +114,8 @@ def act(d):
         return {"ok": True}
     if a == "open":
         p = _any(d.get("p"))
+        if p.suffix.lower() in RUNNABLE:
+            raise ValueError("Запускать программы и скрипты нельзя, только открывать документы.")
         os.startfile(str(p)) if WIN else subprocess.Popen(["open", str(p)])
         return {"ok": True}
     raise ValueError("Неизвестное действие.")

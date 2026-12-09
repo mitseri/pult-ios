@@ -11,7 +11,7 @@ enum NotifyPrefs {
     static func opts() -> [String: Any] {
         let d = UserDefaults.standard
         var o: [String: Any] = ["done": on("n.done"), "error": on("n.error"), "choice": on("n.choice"),
-                                "preview": on("n.preview"), "tz": TimeZone.current.secondsFromGMT()]
+                                "preview": UserDefaults.standard.object(forKey: "n.preview") as? Bool ?? false, "tz": TimeZone.current.secondsFromGMT()]
         if d.bool(forKey: "n.quiet") {
             o["quiet"] = [d.object(forKey: "n.qFrom") as? Int ?? 23 * 60, d.object(forKey: "n.qTo") as? Int ?? 8 * 60]
         }
@@ -24,7 +24,7 @@ struct NotifyView: View {
     @AppStorage("n.done") private var done = true
     @AppStorage("n.error") private var error = true
     @AppStorage("n.choice") private var choice = true
-    @AppStorage("n.preview") private var preview = true
+    @AppStorage("n.preview") private var preview = false
     @AppStorage("n.quiet") private var quiet = false
     @AppStorage("n.qFrom") private var qFrom = 23 * 60
     @AppStorage("n.qTo") private var qTo = 8 * 60
@@ -52,7 +52,7 @@ struct NotifyView: View {
             } header: { Text("Когда присылать") }
 
             Section {
-                row("text.quote", .pBlue, "Текст ответа", "Начало ответа Claude прямо в уведомлении", $preview)
+                row("text.quote", .pBlue, "Текст ответа", "Название чата и начало ответа в уведомлении. Они пройдут через сервер Apple", $preview)
             } header: { Text("Что показывать") } footer: {
                 Text("Выключи, если на экране блокировки не должно быть видно, о чём чат.")
             }
