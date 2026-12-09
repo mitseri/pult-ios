@@ -84,6 +84,21 @@ struct RulesView: View {
                     .font(.footnote).foregroundStyle(Color.pFog)
                     .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
             }
+            if loaded {
+                Section {
+                    if pc.isEmpty {
+                        Text("Файлы правил с компьютера не пришли. Обнови программу на ПК и потяни список вниз.").font(.footnote).foregroundStyle(Color.pAmber)
+                    }
+                    ForEach(pc) { r in
+                        Button { editPC = r } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(r.title).font(.body.weight(.semibold)).foregroundStyle(Color.pText)
+                                Text(r.text).font(.footnote).foregroundStyle(Color.pFog).lineLimit(2)
+                            }.padding(.vertical, 2)
+                        }
+                    }
+                } header: { Text("На компьютере") } footer: { Text("Общие правила Claude на ПК: CLAUDE.md и файлы из папки rules. Их можно читать и править.") }
+            }
             if loaded && rules.isEmpty {
                 Section {
                     VStack(spacing: 10) {
@@ -99,18 +114,6 @@ struct RulesView: View {
                     .swipeActions {
                         Button("Удалить", role: .destructive) { Task { await remove(r) } }
                     }
-            }
-            if !pc.isEmpty {
-                Section("На компьютере") {
-                    ForEach(pc) { r in
-                        Button { editPC = r } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(r.title).font(.body.weight(.semibold)).foregroundStyle(Color.pText)
-                                Text(r.text).font(.footnote).foregroundStyle(Color.pFog).lineLimit(2)
-                            }.padding(.vertical, 2)
-                        }
-                    }
-                }
             }
             if let error { Text(error).font(.footnote).foregroundStyle(Color.pCoral) }
         }

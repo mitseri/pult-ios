@@ -34,6 +34,7 @@ struct SettingsView: View {
             Section("Чаты") {
                 NavigationLink(value: ChatListView.managePage) { Label("Проекты и чаты", systemImage: "folder.badge.gearshape") }
                 NavigationLink(value: ChatListView.rulesPage) { Label("Правила", systemImage: "text.badge.checkmark") }
+                NavigationLink(value: ChatListView.linksPage) { Label("Ссылки", systemImage: "link") }
                 NavigationLink(value: ChatListView.notifyPage) { Label("Уведомления", systemImage: "bell.badge") }
             }
             Section("Компьютер") {

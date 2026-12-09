@@ -11,7 +11,7 @@ struct ChatListView: View {
     @State private var askUnpair = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var path: [String] = []
-    static let pcPage = "#pc", rulesPage = "#rules", newPage = "#new", notifyPage = "#notify", invitePage = "#invite", managePage = "#manage", settingsPage = "#settings"
+    static let pcPage = "#pc", rulesPage = "#rules", newPage = "#new", notifyPage = "#notify", invitePage = "#invite", linksPage = "#links", managePage = "#manage", settingsPage = "#settings"
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -39,6 +39,7 @@ struct ChatListView: View {
                 case Self.pcPage: ComputerView()
                 case Self.rulesPage: RulesView()
                 case Self.notifyPage: NotifyView()
+                case Self.linksPage: LinksView()
                 case Self.invitePage: InviteView()
                 case Self.managePage: ManageView()
                 case Self.settingsPage: SettingsView(unpair: { askUnpair = true })
@@ -100,6 +101,7 @@ struct ChatListView: View {
             Button { path.append(Self.settingsPage) } label: { Label("Настройки", systemImage: "gearshape") }
             Button { path.append(Self.managePage) } label: { Label("Проекты и чаты", systemImage: "folder.badge.gearshape") }
             Button { path.append(Self.rulesPage) } label: { Label("Правила", systemImage: "text.badge.checkmark") }
+            Button { path.append(Self.linksPage) } label: { Label("Ссылки", systemImage: "link") }
             Button { path.append(Self.notifyPage) } label: { Label("Уведомления", systemImage: "bell.badge") }
             Button { path.append(Self.invitePage) } label: { Label("Пригласи друга — −50%", systemImage: "gift") }
             Divider()

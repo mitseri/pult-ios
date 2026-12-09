@@ -359,6 +359,14 @@ struct MessageView: View {
                             .padding(.horizontal, 14).padding(.vertical, 9)
                             .background { if m.who == "me" { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.pMe) } }
                             .modifier(BubbleGlass(on: m.who != "me"))
+                            .contextMenu {
+                                ForEach(LinksStore.urls(in: seg.text), id: \.self) { u in
+                                    Button { LinksStore.shared.add(url: u) } label: {
+                                        Label("В «Ссылки»: " + (URL(string: u)?.host ?? u), systemImage: "link.badge.plus")
+                                    }
+                                }
+                                Button { UIPasteboard.general.string = seg.text } label: { Label("Скопировать текст", systemImage: "doc.on.doc") }
+                            }
                     }
                 }
                 if let v = vy.ref {
