@@ -45,7 +45,6 @@ struct ChatItem: Decodable, Identifiable, Hashable {
     var read_at: Double?
     var state: String?
     var note: String?
-    var ask: Int?
 }
 
 struct ChatsReply: Decodable {

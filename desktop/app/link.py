@@ -199,8 +199,8 @@ class Phone:
             return await self.handshake(frame)
         try:
             msg = self.sess.open(frame)
-        except Exception:
-            log(f"[{self.sid}] битый кадр — отключаю")
+        except Exception as ex:
+            log(f"[{self.sid}] битый кадр — отключаю: {type(ex).__name__} nrx={self.sess.nrx} len={len(frame)} head={str(frame)[:60]!r}")
             return await self.link.kick(self.sid)
         if not self.authed:
             return await self.pair(msg)
@@ -241,6 +241,7 @@ class Phone:
 
     async def handle(self, msg):
         rid, m, p = msg.get("id"), str(msg.get("m", "")), str(msg.get("p", ""))
+        log(f"[{self.sid}] запрос {m} {p[:80]}")
         if m == "EVENTS":
             return self.events(rid, p)
         if m == "POST" and p == "/link/push":            # телефон сообщает свой токен APNs
