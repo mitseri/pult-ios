@@ -7,10 +7,11 @@ struct ChatListView: View {
     @AppStorage("listMode") private var mode = "projects"   // projects / mine / all
     @AppStorage("favChats") private var favRaw = ""
     @State private var openGroups: Set<String> = []
+    @State private var editingChat: ChatItem?
     @State private var askUnpair = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var path: [String] = []
-    static let pcPage = "#pc", rulesPage = "#rules", newPage = "#new", notifyPage = "#notify", invitePage = "#invite"
+    static let pcPage = "#pc", rulesPage = "#rules", newPage = "#new", notifyPage = "#notify", invitePage = "#invite", managePage = "#manage", settingsPage = "#settings"
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -39,7 +40,10 @@ struct ChatListView: View {
                 case Self.rulesPage: RulesView()
                 case Self.notifyPage: NotifyView()
                 case Self.invitePage: InviteView()
+                case Self.managePage: ManageView()
+                case Self.settingsPage: SettingsView(unpair: { askUnpair = true })
                 case Self.newPage: NewChatView { id in path = [id] }
+                case _ where id.hasPrefix(Self.newPage + ":"): NewChatView(preset: String(id.dropFirst(Self.newPage.count + 1))) { id in path = [id] }
                 default: ChatView(chatID: id)
                 }
             }
@@ -56,6 +60,7 @@ struct ChatListView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) { menu }
             }
+            .sheet(item: $editingChat) { c in ChatEditor(chat: c, projects: projectNames(store.chats)) }
             .confirmationDialog("Отвязать этот телефон?", isPresented: $askUnpair, titleVisibility: .visible) {
                 Button("Отвязать", role: .destructive) { store.logout() }
             } message: { Text("Чтобы вернуться, нужно будет снова отсканировать QR на компьютере.") }
@@ -92,6 +97,8 @@ struct ChatListView: View {
                 Text("Светлая").tag("light")
                 Text("Тёмная").tag("dark")
             }
+            Button { path.append(Self.settingsPage) } label: { Label("Настройки", systemImage: "gearshape") }
+            Button { path.append(Self.managePage) } label: { Label("Проекты и чаты", systemImage: "folder.badge.gearshape") }
             Button { path.append(Self.rulesPage) } label: { Label("Правила", systemImage: "text.badge.checkmark") }
             Button { path.append(Self.notifyPage) } label: { Label("Уведомления", systemImage: "bell.badge") }
             Button { path.append(Self.invitePage) } label: { Label("Пригласи друга — −50%", systemImage: "gift") }
@@ -123,7 +130,7 @@ struct ChatListView: View {
         if mode == "projects" {
             groups
         } else {
-            let list = mode == "mine" ? store.chats.filter { favs.contains($0.id) } : store.chats
+            let list = mode == "mine" ? store.chats.filter { favs.contains($0.id) && ($0.archive ?? 0) == 0 } : store.chats
             if list.isEmpty {
                 Text("Здесь пока пусто. Зажми любой чат и выбери «В мои» — он появится в этой вкладке.")
                     .font(.footnote).foregroundStyle(Color.pDim).padding(.horizontal, 20).padding(.top, 8)
@@ -134,7 +141,7 @@ struct ChatListView: View {
     }
 
     private var groups: some View {
-        let d = Dictionary(grouping: store.chats) { ($0.project ?? "").isEmpty ? "Без проекта" : $0.project! }
+        let d = Dictionary(grouping: store.chats.filter { ($0.archive ?? 0) == 0 }) { ($0.project ?? "").isEmpty ? "Без проекта" : $0.project! }
         var latest: [String: Double] = [:]
         for (k, v) in d { latest[k] = v.map { $0.last_at ?? 0 }.max() ?? 0 }
         let names = d.keys.sorted { (latest[$0] ?? 0) > (latest[$1] ?? 0) }
@@ -143,24 +150,31 @@ struct ChatListView: View {
                 let items = d[name]!
                 let isOpen = openGroups.contains(name)
                 VStack(spacing: 0) {
-                    Button {
-                        withAnimation(.snappy) { if isOpen { openGroups.remove(name) } else { openGroups.insert(name) } }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: isOpen ? "folder.fill" : "folder").foregroundStyle(Color.pBlue)
-                            Text(name).font(.body.weight(.semibold)).foregroundStyle(Color.pText).lineLimit(1)
-                            Spacer(minLength: 6)
-                            let busy = items.filter { store.status($0) != .free }.count
-                            if busy > 0 { Circle().fill(Color.pMint).frame(width: 7, height: 7) }
-                            if items.contains(where: { store.unread($0) }) { Circle().fill(Color.pBlue).frame(width: 7, height: 7) }
-                            Text("\(items.count)").font(.caption.monospacedDigit()).foregroundStyle(Color.pDim)
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Color.pDim)
-                                .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    HStack(spacing: 0) {
+                        Button {
+                            withAnimation(.snappy) { if isOpen { openGroups.remove(name) } else { openGroups.insert(name) } }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: isOpen ? "folder.fill" : "folder").foregroundStyle(Color.pBlue)
+                                Text(name).font(.body.weight(.semibold)).foregroundStyle(Color.pText).lineLimit(1)
+                                Spacer(minLength: 6)
+                                let busy = items.filter { store.status($0) != .free }.count
+                                if busy > 0 { Circle().fill(Color.pMint).frame(width: 7, height: 7) }
+                                if items.contains(where: { store.unread($0) }) { Circle().fill(Color.pBlue).frame(width: 7, height: 7) }
+                                Text("\(items.count)").font(.caption.monospacedDigit()).foregroundStyle(Color.pDim)
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Color.pDim)
+                                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                            }
+                            .padding(.leading, 14).padding(.vertical, 12)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 14).padding(.vertical, 12)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        Button { path.append(name == "Без проекта" ? Self.newPage : Self.newPage + ":" + name) } label: {
+                            Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(Color.pBlue)
+                                .padding(.horizontal, 14).padding(.vertical, 8).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Новый чат в проекте \(name)")
                     }
-                    .buttonStyle(.plain)
                     if isOpen {
                         chatList(items).padding(.bottom, 10)
                             .transition(.opacity.combined(with: .move(edge: .top)))
@@ -195,7 +209,8 @@ struct ChatListView: View {
         }
     }
 
-    private func favButton(_ c: ChatItem) -> some View {
+    @ViewBuilder private func favButton(_ c: ChatItem) -> some View {
+        Button { editingChat = c } label: { Label("Изменить", systemImage: "pencil") }
         Button { toggleFav(c.id) } label: {
             Label(favs.contains(c.id) ? "Убрать из «Мои»" : "В мои", systemImage: favs.contains(c.id) ? "star.slash" : "star")
         }

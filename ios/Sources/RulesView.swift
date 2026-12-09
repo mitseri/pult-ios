@@ -21,7 +21,15 @@ struct Rule: Codable, Identifiable, Hashable {
     }
 }
 
-struct RulesReply: Decodable { var items: [Rule] }
+/// Правило с компьютера: общий CLAUDE.md или файл из ~/.claude/rules.
+struct PCRule: Decodable, Identifiable, Hashable {
+    var id: String
+    var title: String
+    var file: String?
+    var text: String
+}
+
+struct RulesReply: Decodable { var items: [Rule]; var pc: [PCRule]? }
 
 @MainActor
 enum RulesAPI {
@@ -29,6 +37,15 @@ enum RulesAPI {
         if store.demo { return Demo.rules }
         let r: RulesReply = try await store.api.get("/api/rules")
         return r.items
+    }
+    static func listAll(_ store: Store) async throws -> (mine: [Rule], pc: [PCRule]) {
+        if store.demo { return (Demo.rules, []) }
+        let r: RulesReply = try await store.api.get("/api/rules")
+        return (r.items, r.pc ?? [])
+    }
+    static func savePC(_ store: Store, id: String, text: String) async throws {
+        struct R: Decodable { var ok: Bool? }
+        let _: R = try await store.api.post("/api/rules/pc", ["id": id, "text": text])
     }
     @discardableResult
     static func save(_ store: Store, _ r: Rule) async throws -> String {
@@ -52,6 +69,8 @@ enum RulesAPI {
 struct RulesView: View {
     @Environment(Store.self) private var store
     @State private var rules: [Rule] = []
+    @State private var pc: [PCRule] = []
+    @State private var editPC: PCRule?
     @State private var edit: Rule?
     @State private var error: String?
     @State private var loaded = false
@@ -79,11 +98,24 @@ struct RulesView: View {
                         Button("Удалить", role: .destructive) { Task { await remove(r) } }
                     }
             }
+            if !pc.isEmpty {
+                Section("На компьютере") {
+                    ForEach(pc) { r in
+                        Button { editPC = r } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(r.title).font(.body.weight(.semibold)).foregroundStyle(Color.pText)
+                                Text(r.text).font(.footnote).foregroundStyle(Color.pFog).lineLimit(2)
+                            }.padding(.vertical, 2)
+                        }
+                    }
+                }
+            }
             if let error { Text(error).font(.footnote).foregroundStyle(Color.pCoral) }
         }
         .scrollContentBackground(.hidden)
         .background { GlassBackdrop() }
         .navigationTitle("Правила")
+        .sheet(item: $editPC) { r in PCRuleEditor(rule: r) { await load() } }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { edit = Rule.blank } label: { Image(systemName: "plus") } } }
         .navigationDestination(item: $edit) { r in RuleEditor(rule: r) { await load() } }
         .task { await load() }
@@ -91,7 +123,7 @@ struct RulesView: View {
     }
 
     private func load() async {
-        do { rules = try await RulesAPI.list(store); error = nil } catch { self.error = error.localizedDescription }
+        do { let a = try await RulesAPI.listAll(store); rules = a.mine; pc = a.pc; error = nil } catch { self.error = error.localizedDescription }
         loaded = true
     }
 
@@ -272,5 +304,38 @@ struct ChatRulesView: View {
             if !store.demo { try await RulesAPI.setChat(store, chat: chatID, ids: Array(on)) }
             dismiss()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+
+/// Правка файла правил на компьютере (перед записью старая копия сохраняется рядом как .bak).
+struct PCRuleEditor: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let rule: PCRule
+    let saved: () async -> Void
+    @State private var text = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 8) {
+                TextEditor(text: $text).font(.system(.footnote, design: .monospaced)).padding(.horizontal, 8)
+                if let error { Text(error).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal, 16) }
+            }
+            .navigationTitle(rule.title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { Task { await save() } }.disabled(busy) }
+            }
+            .onAppear { text = rule.text }
+        }
+    }
+
+    private func save() async {
+        busy = true; defer { busy = false }
+        do { try await RulesAPI.savePC(store, id: rule.id, text: text); await saved(); dismiss() }
+        catch { self.error = error.localizedDescription }
     }
 }

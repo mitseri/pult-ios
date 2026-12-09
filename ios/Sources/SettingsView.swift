@@ -1,0 +1,68 @@
+import SwiftUI
+
+/// Настройки приложения в одном месте.
+struct SettingsView: View {
+    @Environment(Store.self) private var store
+    @AppStorage("theme") private var theme = "system"
+    @AppStorage("layout") private var layout = "tiles"
+    @AppStorage("listMode") private var mode = "projects"
+    let unpair: () -> Void
+
+    private var version: String {
+        let i = Bundle.main.infoDictionary
+        return "\(i?["CFBundleShortVersionString"] as? String ?? "?") (\(i?["CFBundleVersion"] as? String ?? "?"))"
+    }
+
+    var body: some View {
+        List {
+            Section("Вид") {
+                Picker("Тема", selection: $theme) {
+                    Text("Как в системе").tag("system")
+                    Text("Светлая").tag("light")
+                    Text("Тёмная").tag("dark")
+                }
+                Picker("Список чатов", selection: $layout) {
+                    Text("Плитки").tag("tiles")
+                    Text("Пульт").tag("panel")
+                }
+                Picker("Показывать по умолчанию", selection: $mode) {
+                    Text("Проекты").tag("projects")
+                    Text("Мои").tag("mine")
+                    Text("Все").tag("all")
+                }
+            }
+            Section("Чаты") {
+                NavigationLink(value: ChatListView.managePage) { Label("Проекты и чаты", systemImage: "folder.badge.gearshape") }
+                NavigationLink(value: ChatListView.rulesPage) { Label("Правила", systemImage: "text.badge.checkmark") }
+                NavigationLink(value: ChatListView.notifyPage) { Label("Уведомления", systemImage: "bell.badge") }
+            }
+            Section("Компьютер") {
+                HStack {
+                    Label("Связь", systemImage: "desktopcomputer")
+                    Spacer()
+                    Text(store.online ? "на связи" : "нет связи").foregroundStyle(store.online ? Color.pMint : Color.pDim)
+                }
+                if let n = store.pcName { LabeledContent("Компьютер", value: n) }
+                NavigationLink(value: ChatListView.pcPage) { Label("Управление компьютером", systemImage: "slider.horizontal.3") }
+            }
+            Section("Подписка") {
+                NavigationLink(value: ChatListView.invitePage) { Label("Пригласи друга — −50%", systemImage: "gift") }
+                Link(destination: URL(string: "itms-apps://apps.apple.com/account/subscriptions")!) {
+                    Label("Управлять подпиской", systemImage: "creditcard")
+                }
+            }
+            Section("О приложении") {
+                LabeledContent("Версия", value: version)
+                Link("Условия использования", destination: Subs.terms)
+                Link("Конфиденциальность", destination: Subs.privacy)
+            }
+            Section {
+                Button("Отвязать телефон", role: .destructive) { unpair() }
+            } footer: { Text("Чтобы вернуться, нужно снова отсканировать QR на компьютере.") }
+        }
+        .scrollContentBackground(.hidden)
+        .background { GlassBackdrop() }
+        .navigationTitle("Настройки")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

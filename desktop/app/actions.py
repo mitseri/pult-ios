@@ -95,6 +95,24 @@ def edit(con, d):
     return res
 
 
+def project_rename(con, d):
+    """Переименовать проект: всем его чатам ставится новое имя проекта."""
+    old, new = str(d.get("from") or ""), re.sub(r"\s+", " ", str(d.get("to") or "")).strip()[:60]
+    if not new:
+        raise ValueError("Название не может быть пустым.")
+    ids = [r["id"] for r in con.execute("SELECT id FROM chats WHERE project=? AND trash=0", (old,))]
+    for cid in ids:
+        res = bridge.call("edit", chat=cid, fields={"project": new})
+        if res.get("error"):
+            raise ValueError(res["error"])
+    indexer.nudge()
+    return {"ok": True, "n": len(ids)}
+
+
+def project_new(con, d):
+    return {"cwd": make_project(d.get("name")), "ok": True}
+
+
 def roll(con, d):
     r = chat_row(con, str(d.get("chat") or ""))
     if not r:

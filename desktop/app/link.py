@@ -40,7 +40,7 @@ GET_OK = {"/api/chats", "/api/feed", "/api/projects", "/api/vybor", "/api/limits
 POST_OK = {"/api/read", "/api/send", "/api/new", "/api/stop", "/api/edit", "/api/vybor", "/api/prefs",
            "/api/upload", "/api/voice", "/api/view", "/api/screen/ctrl", "/api/screen/mouse",
            "/api/screen/key", "/api/screen/text", "/api/fs", "/api/power",
-           "/api/rules/save", "/api/rules/del", "/api/rules/chat", "/api/later", "/api/later/del"}
+           "/api/rules/save", "/api/rules/pc", "/api/project/rename", "/api/project/new", "/api/rules/del", "/api/rules/chat", "/api/later", "/api/later/del"}
 
 
 def log(*a):

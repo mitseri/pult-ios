@@ -162,7 +162,48 @@ def list_rules(_=None):
         items.append({"id": name, "title": str(t.get("title") or name), "text": text, "all": t.get("all") is True,
                       "projects": _strs(t.get("projects")), "chats": _strs(t.get("chats"), 2000), "words": _strs(t.get("words"))})
     items.sort(key=lambda x: x["title"].lower())
-    return {"items": items}
+    return {"items": items, "pc": pc_rules()}
+
+
+# ---------- правила, лежащие на самом компьютере: ~/.claude/CLAUDE.md и ~/.claude/rules/*.md (Claude Code грузит их сам) ----------
+CLAUDE_HOME = Path.home() / ".claude"
+
+
+def _pc_file(pid):
+    if pid == "CLAUDE":
+        return CLAUDE_HOME / "CLAUDE.md"
+    if NAME.fullmatch(pid):
+        return CLAUDE_HOME / "rules" / f"{pid}.md"
+    return None
+
+
+def pc_rules():
+    out = []
+    files = [("CLAUDE", CLAUDE_HOME / "CLAUDE.md")]
+    try:
+        files += [(f.stem, f) for f in sorted((CLAUDE_HOME / "rules").glob("*.md")) if NAME.fullmatch(f.stem)]
+    except OSError:
+        pass
+    for pid, f in files:
+        try:
+            text = f.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        first = next((ln.lstrip("# ").strip() for ln in text.splitlines() if ln.strip()), pid)
+        out.append({"id": pid, "title": "Общие правила (CLAUDE.md)" if pid == "CLAUDE" else first[:80] or pid, "file": f.name, "text": text[:60000]})
+    return out
+
+
+def save_pc(d):
+    f = _pc_file(str(d.get("id") or ""))
+    text = str(d.get("text") or "")
+    if f is None or not f.is_file():
+        raise ValueError("Нет такого файла правил.")
+    if not text.strip() or len(text) > 60000:
+        raise ValueError("Пустой или слишком длинный текст.")
+    f.with_suffix(".md.bak").write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
+    f.write_text(text, encoding="utf-8")
+    return {"ok": True}
 
 
 def save_rule(d):

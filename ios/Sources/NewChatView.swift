@@ -3,6 +3,7 @@ import SwiftUI
 struct NewChatView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    var preset: String? = nil
     let opened: (String) -> Void
     @State private var projects: [Project] = []
     @State private var pick: Project?
@@ -41,10 +42,11 @@ struct NewChatView: View {
             .task {
                 if let t = PushHub.shared.newTask { text = t; PushHub.shared.newTask = nil }
                 rules = (try? await RulesAPI.list(store)) ?? []
-                if store.demo { projects = Demo.projects; return }
+                if store.demo { projects = Demo.projects; if pick == nil, let preset { pick = projects.first { $0.name == preset } }; return }
                 do {
                     let r: ProjectsReply = try await store.api.get("/api/projects")
                     projects = r.items.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+                    if pick == nil, let preset { pick = projects.first { $0.name == preset } }
                 } catch {
                     self.error = error.localizedDescription
                 }
