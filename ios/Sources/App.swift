@@ -1,3 +1,5 @@
+import CoreImage
+import PhotosUI
 import SwiftUI
 
 // Цвета: светлая тема — «плитки», тёмная — «пульт управления». Меняются сами по теме.
@@ -92,6 +94,7 @@ struct PairView: View {
     @State private var pairCode = ""
     @State private var busy = false
     @State private var error: String?
+    @State private var qrPhoto: PhotosPickerItem?
 
     var body: some View {
         @Bindable var store = store
@@ -126,6 +129,15 @@ struct PairView: View {
                         .onSubmit { Task { await pairByCode() } }
                     Button("Войти") { Task { await pairByCode() } }
                         .buttonStyle(.bordered).disabled(busy || pairCode.count < 10)
+                }
+                PhotosPicker(selection: $qrPhoto, matching: .images) {
+                    Label("QR из галереи (скриншот или фото)", systemImage: "photo")
+                        .frame(maxWidth: .infinity).padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered).disabled(busy)
+                .onChange(of: qrPhoto) { _, item in
+                    guard let item else { return }
+                    Task { await pairFromPhoto(item) }
                 }
                 Button("Вставить ссылку из буфера") {
                     if let s = UIPasteboard.general.string { Task { await pair(s) } }
@@ -192,6 +204,16 @@ struct PairView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    private func pairFromPhoto(_ item: PhotosPickerItem) async {
+        defer { qrPhoto = nil }
+        error = nil
+        guard let data = try? await item.loadTransferable(type: Data.self), let img = CIImage(data: data),
+              let det = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]),
+              let text = det.features(in: img).compactMap({ ($0 as? CIQRCodeFeature)?.messageString }).first
+        else { error = "На картинке не нашёл QR-код. Пришли целый QR без обрезки."; return }
+        await pair(text)
     }
 
     private func pairByCode() async {
