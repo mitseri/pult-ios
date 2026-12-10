@@ -36,11 +36,11 @@ BIG_FILE = 60 * 1024 * 1024
 CHUNK = 600_000          # кусок base64 в одном кадре (предел кадра ретранслятора 1 МиБ)
 
 GET_OK = {"/api/chats", "/api/feed", "/api/projects", "/api/vybor", "/api/limits", "/api/search", "/api/prefs",
-          "/api/screens", "/api/screen", "/api/media", "/api/vybor/img", "/api/settings", "/api/ls", "/api/oldfile", "/api/rules", "/api/later", "/api/board"}
+          "/api/screens", "/api/screen", "/api/media", "/api/vybor/img", "/api/settings", "/api/ls", "/api/oldfile", "/api/rules", "/api/later", "/api/board", "/api/ideas"}
 POST_OK = {"/api/read", "/api/send", "/api/new", "/api/stop", "/api/edit", "/api/vybor", "/api/prefs",
            "/api/upload", "/api/voice", "/api/view", "/api/screen/ctrl", "/api/screen/mouse",
            "/api/screen/key", "/api/screen/text", "/api/fs", "/api/power",
-           "/api/rules/save", "/api/rules/pc", "/api/project/rename", "/api/project/new", "/api/rules/del", "/api/rules/chat", "/api/later", "/api/later/del", "/api/board"}
+           "/api/rules/save", "/api/rules/pc", "/api/project/rename", "/api/project/new", "/api/rules/del", "/api/rules/chat", "/api/later", "/api/later/del", "/api/board", "/api/ideas"}
 
 
 def log(*a):

@@ -41,6 +41,7 @@ struct NewChatView: View {
             }
             .task {
                 if let t = PushHub.shared.newTask { text = t; PushHub.shared.newTask = nil }
+                if let t = PushHub.shared.draft { text = t; PushHub.shared.draft = nil }
                 rules = (try? await RulesAPI.list(store)) ?? []
                 if store.demo { projects = Demo.projects; if pick == nil, let preset { pick = projects.first { $0.name == preset } }; return }
                 do {

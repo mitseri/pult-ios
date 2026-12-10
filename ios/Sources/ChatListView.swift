@@ -11,7 +11,7 @@ struct ChatListView: View {
     @State private var askUnpair = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var path: [String] = []
-    static let pcPage = "#pc", rulesPage = "#rules", newPage = "#new", notifyPage = "#notify", invitePage = "#invite", linksPage = "#links", managePage = "#manage", settingsPage = "#settings", boardPage = "#board"
+    static let pcPage = "#pc", rulesPage = "#rules", newPage = "#new", notifyPage = "#notify", invitePage = "#invite", linksPage = "#links", managePage = "#manage", settingsPage = "#settings", boardPage = "#board", ideasPage = "#ideas"
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -41,6 +41,10 @@ struct ChatListView: View {
                 case Self.notifyPage: NotifyView()
                 case Self.linksPage: LinksView()
                 case Self.boardPage: BoardView { id in path.append(id) }
+                case Self.ideasPage: IdeasView { text, project in
+                    PushHub.shared.draft = text
+                    path.append(project.isEmpty ? Self.newPage : Self.newPage + ":" + project)
+                }
                 case Self.invitePage: InviteView()
                 case Self.managePage: ManageView()
                 case Self.settingsPage: SettingsView(unpair: { askUnpair = true })
@@ -83,6 +87,7 @@ struct ChatListView: View {
             if store.demo, a.contains("-new") { path = [Self.newPage] }
             if store.demo, a.contains("-pc") { path = [Self.pcPage] }
             if store.demo, a.contains("-board") { path = [Self.boardPage] }
+            if store.demo, a.contains("-ideas") { path = [Self.ideasPage] }
             if store.demo, a.contains("-rules") { path = [Self.rulesPage] }
             if store.demo, a.contains("-notify") { path = [Self.notifyPage] }
             if store.demo, a.contains("-invite") { path = [Self.invitePage] }
@@ -104,6 +109,7 @@ struct ChatListView: View {
             Button { path.append(Self.managePage) } label: { Label("Проекты и чаты", systemImage: "folder.badge.gearshape") }
             Button { path.append(Self.rulesPage) } label: { Label("Правила", systemImage: "text.badge.checkmark") }
             Button { path.append(Self.boardPage) } label: { Label("Доска", systemImage: "checklist") }
+            Button { path.append(Self.ideasPage) } label: { Label("Идеи", systemImage: "lightbulb") }
             Button { path.append(Self.linksPage) } label: { Label("Ссылки", systemImage: "link") }
             Button { path.append(Self.notifyPage) } label: { Label("Уведомления", systemImage: "bell.badge") }
             Button { path.append(Self.invitePage) } label: { Label("Пригласи друга — −50%", systemImage: "gift") }

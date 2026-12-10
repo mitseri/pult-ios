@@ -58,6 +58,7 @@ jobs:
           shot 16_new -demo -tiles -dark -new
           shot 27_notify -demo -tiles -dark -notify
           shot 32_board -demo -tiles -dark -board
+          shot 33_ideas -demo -tiles -dark -ideas
           shot 28_invite -demo -tiles -dark -invite
           shot 29_invite_light -demo -tiles -invite
           shot 30_status -demo -tiles -dark -status
