@@ -23,6 +23,7 @@ struct ChatView: View {
     @State private var showLater = false
     @State private var laterBody = ""
     @State private var laterCount = 0
+    @State private var showPhrases = false
 
     private var chat: ChatItem? { store.chats.first { $0.id == chatID } }
     private var status: Store.Status { chat.map { store.status($0) } ?? .free }
@@ -115,30 +116,27 @@ struct ChatView: View {
             }
     }
 
-    /// Быстрые ответы одним нажатием.
-    private static let quick: [(String, String, String)] = [
-        ("Продолжай", "arrow.right.circle", "Продолжай"),
-        ("Объясни", "lightbulb", "Объясни проще, разжуй по шагам: что сделано, зачем и что это значит для меня. Без жаргона."),
-        ("Всё по очереди", "list.number", "Делай всё по очереди, по одному пункту: сделал — коротко отчитался — берёшь следующий, пока не закончишь все."),
-    ]
-
+    /// Быстрые фразы выпадающим списком: нажал — отправилось.
     private var quickBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Self.quick, id: \.0) { q in
-                    Button { Task { await send(q.2) } } label: {
-                        Label(q.0, systemImage: q.1)
-                            .font(.footnote.weight(.semibold)).lineLimit(1)
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .pGlass(16)
-                    }
-                    .foregroundStyle(Color.pText)
-                    .disabled(sending)
-                    .accessibilityHint("Отправить: " + q.2)
+        HStack {
+            Menu {
+                ForEach(PhraseStore.shared.items.filter(\.on)) { p in
+                    Button(p.title) { Task { await send(p.text) } }
                 }
+                Divider()
+                Button { showPhrases = true } label: { Label("Настроить фразы…", systemImage: "slider.horizontal.3") }
+            } label: {
+                Label("Фразы", systemImage: "chevron.up.chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .pGlass(16)
             }
-            .padding(.horizontal, 12)
+            .foregroundStyle(Color.pText)
+            .disabled(sending)
+            Spacer()
         }
+        .padding(.horizontal, 12)
+        .sheet(isPresented: $showPhrases) { PhrasesView() }
     }
 
     private var inputBar: some View {
