@@ -176,8 +176,6 @@ struct ChatListView: View {
                                 if busy > 0 { Circle().fill(Color.pMint).frame(width: 7, height: 7) }
                                 if items.contains(where: { store.unread($0) }) { Circle().fill(Color.pBlue).frame(width: 7, height: 7) }
                                 Text("\(items.count)").font(.caption.monospacedDigit()).foregroundStyle(Color.pDim)
-                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Color.pDim)
-                                    .rotationEffect(.degrees(isOpen ? 90 : 0))
                             }
                             .padding(.leading, 14).padding(.vertical, 12)
                             .contentShape(Rectangle())
@@ -185,9 +183,18 @@ struct ChatListView: View {
                         .buttonStyle(.plain)
                         Button { path.append(name == "Без проекта" ? Self.newPage : Self.newPage + ":" + name) } label: {
                             Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(Color.pBlue)
-                                .padding(.horizontal, 14).padding(.vertical, 8).contentShape(Rectangle())
+                                .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 8).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).accessibilityLabel("Новый чат в проекте \(name)")
+                        Button {
+                            withAnimation(.snappy) { if isOpen { openGroups.remove(name) } else { openGroups.insert(name) } }
+                        } label: {
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Color.pDim)
+                                .rotationEffect(.degrees(isOpen ? 90 : 0))
+                                .frame(width: 36, height: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).padding(.trailing, 4)
+                        .accessibilityLabel(isOpen ? "Свернуть \(name)" : "Развернуть \(name)")
                     }
                     if isOpen {
                         chatList(items).padding(.bottom, 10)
