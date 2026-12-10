@@ -20,6 +20,7 @@ from pathlib import Path
 import psutil
 
 import auth
+import helpdoc
 import prefs
 import rules
 
@@ -351,9 +352,18 @@ class Proc:
         self.themes = list(c.get("themes") or [])
         extra = "\n\n".join(x for x in (rules.access(self.prefs), rules.body(self.themes)) if x)
         effort = ["--effort", self.prefs["effort"]] if self.prefs["effort"] else []
+        tools, mode = ["--chrome"], permission_mode()
+        system = rules.HINT + ("\n\n" + extra if extra else "")
+        if c.get("helper"):         # «Помощник»: владельцу — всё, остальным — ни одного инструмента, что бы ни стояло в галочках
+            owner = helpdoc.source() is not None
+            if owner:
+                mode, system = "bypassPermissions", system + "\n\n" + helpdoc.prompt(True)
+            else:
+                tools, mode = ["--tools", "", "--strict-mcp-config"], "default"
+                system = rules.HINT + "\n\n" + helpdoc.prompt(False)
         cmd = [str(CLAUDE), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
-               "--chrome", "--model", prefs.MODELS[self.model], *effort, "--permission-mode", permission_mode(),
-               "--append-system-prompt", rules.HINT + ("\n\n" + extra if extra else "")] + (["--session-id", sid] if new else ["--resume", sid])
+               *tools, "--model", prefs.MODELS[self.model], *effort, "--permission-mode", mode,
+               "--append-system-prompt", system] + (["--session-id", sid] if new else ["--resume", sid])
         env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
         env["PULT_SID"] = sid       # по нему desk.py проверяет галочку этого чата
         env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(COMPACT_WINDOW)
@@ -571,7 +581,7 @@ def move(pr, text):
         return
     new = str(uuid.uuid4())
     prev = OWN["chats"].get(pr.sid) or {}
-    OWN["chats"][new] = {**{k: prev[k] for k in ("project", "name", "themes", "effort", *prefs.FLAGS, *prefs.LISTS) if k in prev},
+    OWN["chats"][new] = {**{k: prev[k] for k in ("project", "name", "helper", "themes", "effort", *prefs.FLAGS, *prefs.LISTS) if k in prev},
                          "model": pr.model, "born": time.time(), "from": pr.sid, "cwd": pr.cwd}
     project_hint[new] = project_hint.get(pr.sid, "")
     try:
@@ -668,7 +678,8 @@ def cmd_send(d):
         pr = None
     if new:
         OWN["chats"][sid] = {"desk": True, "born": now, "cwd": cwd, **prefs.clean(d.get("prefs")),
-                             **{k: str(d[k])[:90] for k in ("project", "name") if d.get(k)}}
+                             **{k: str(d[k])[:90] for k in ("project", "name") if d.get(k)},
+                             **({"helper": True} if d.get("helper") is True else {})}
         save_own()
     job = next((q for q in QUEUE if q["sid"] == sid), None)
     state = "working"

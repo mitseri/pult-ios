@@ -17,11 +17,12 @@ import psutil
 
 import auth
 import db
+from paths import DATA
 import rules
 
 PROJECTS = Path.home() / ".claude" / "projects"
 READ_FILE = auth.ROOT / "desk_read.json"
-OWN_FILE = db.HERE / "own.json"          # переезды и новые чаты нового ядра (пишет runner.py)
+OWN_FILE = DATA / "own.json"             # переезды и новые чаты нового ядра (пишет runner.py)
 CHAT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 SEAM_MARKS = ("[служебное от пульта: продолжение]", "[служебное от пульта] Продолжаем работу из прошлого чата",
               "[служебное от пульта] Этот чат стал очень большим")

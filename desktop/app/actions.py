@@ -9,12 +9,14 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
 from pathlib import Path
 
 import auth
 import bridge
+import helpdoc
 import indexer
 import prefs
 import rules
@@ -29,6 +31,8 @@ PHOTO_TTL = 24 * 3600
 CHUNK_MAX = 8 * 2**20
 KEEP_FREE = 2 * 2**30
 VYBOR = auth.ROOT / "vybor"
+HELPER_FILE = DATA / "helper.json"
+_helper_lock = threading.Lock()
 VYBOR_ID = re.compile(r"^[\w\-]{1,60}$")
 IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
 IMAGE_MAX = 15 * 2**20
@@ -246,6 +250,40 @@ def new_chat(con, d):
         bridge.call("edit", chat=chat, fields={"name": name})
         indexer.nudge()
     return {**res, "chat": chat, "name": name or item["name"]}
+
+
+def _helper_id(con):
+    """id чата «Помощник», пока он жив: не в корзине и не в архиве."""
+    try:
+        chat = json.loads(HELPER_FILE.read_text(encoding="utf-8"))["chat"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    r = con.execute("SELECT trash, archive FROM chats WHERE id=?", (chat,)).fetchone()
+    if r:
+        return "" if r["trash"] or r["archive"] else chat
+    return chat if chat in indexer.journal_files() else ""
+
+
+def helper_get(con, q=None):
+    return {"chat": _helper_id(con), "owner": helpdoc.source() is not None}
+
+
+def helper_send(con, d):
+    """Вопрос Помощнику: чат один на компьютер, создаётся с первым сообщением. Папку и права выбирает только сам компьютер."""
+    text, cid = _text(d), str(d.get("cid") or "")[:40]
+    with _helper_lock:
+        chat = _helper_id(con)
+        if chat:
+            return send(con, {**d, "chat": chat})
+        chat, owner = str(uuid.uuid4()), helpdoc.source() is not None
+        res = bridge.call("send", sid=chat, cwd=str(helpdoc.folder()), text=_marked(text, d), cid=cid, new=True, helper=True,
+                          prefs={"full": True} if owner else {}, project="Пульт", name=helpdoc.NAME)
+        if res.get("error"):
+            raise ValueError(res["error"])
+        HELPER_FILE.write_text(json.dumps({"chat": chat}), encoding="utf-8")
+    bridge.call("edit", chat=chat, fields={"name": helpdoc.NAME, "pin": True})
+    indexer.nudge()
+    return {**res, "chat": chat}
 
 
 def _sid_of(con, d):

@@ -138,7 +138,7 @@ GET = {"/api/chats": chats, "/api/feed": feed,
        "/api/screens": screen.screens, "/api/settings": notify.settings, "/api/devices": pair.devices,
        "/api/prefs": lambda q: actions.prefs_get(con(), q), "/api/rules": rules.list_rules, "/api/search": lambda q: actions.search(con(), q),
        "/api/limits": extra.limits, "/api/board": board.get, "/api/ideas": ideas.get, "/api/later": work.later_get, "/api/ls": pcctl.ls,
-       "/api/pc/info": system.info, "/api/pc/junk": system.junk}
+       "/api/pc/info": system.info, "/api/pc/junk": system.junk, "/api/helper": lambda q: actions.helper_get(con(), q)}
 POST = {"/api/read": mark_read,
         "/api/send": lambda d: actions.send(con(), d), "/api/new": lambda d: actions.new_chat(con(), d),
         "/api/stop": lambda d: actions.stop(con(), d), "/api/prefs": lambda d: actions.prefs_set(con(), d),
@@ -153,7 +153,8 @@ POST = {"/api/read": mark_read,
         "/api/devices/del": pair.delete,
         "/api/board": board.save, "/api/ideas": ideas.save,
         "/api/fs": pcctl.act, "/api/power": pcctl.power, "/api/pc": system.act,
-        "/api/later": work.later_add, "/api/later/del": work.later_del}
+        "/api/later": work.later_add, "/api/later/del": work.later_del,
+        "/api/helper": lambda d: actions.helper_send(con(), d)}
 PAIR = {}                   # вход по коду из Telegram был только в личном пульте
 
 
@@ -181,7 +182,7 @@ def gate(path, fn):
     return run
 
 
-BIG = {"/api/rules/save", "/api/rules/pc", "/api/send", "/api/new", "/api/vybor", "/api/screen/text", "/api/pc"}
+BIG = {"/api/helper", "/api/rules/save", "/api/rules/pc", "/api/send", "/api/new", "/api/vybor", "/api/screen/text", "/api/pc"}
 
 
 class Handler(BaseHTTPRequestHandler):

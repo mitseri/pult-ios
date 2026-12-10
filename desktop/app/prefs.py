@@ -1,8 +1,9 @@
 """Настройки чата: модель, усилие и галочки доступа. Лежат в own.json (пишет только runner), читают все."""
 import json
-from pathlib import Path
 
-OWN_FILE = Path(__file__).resolve().parent / "own.json"
+from paths import DATA
+
+OWN_FILE = DATA / "own.json"
 MODELS = {"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5", "fable": "claude-fable-5-2", "haiku": "claude-haiku-5-5"}
 EFFORTS = ("", "low", "medium", "high", "xhigh", "max")      # "" — как решит сама программа
 FLAGS = ("full", "mail", "send")
