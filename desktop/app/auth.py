@@ -14,7 +14,9 @@ OWN_DEVICES = DATA / "devices.json"    # отпечатки устройств, 
 ROOT = DATA                            # папка выборов, настроек чатов, отметок прочитанного
 _OWN_META = DATA / "meta.json"         # имена и настройки чатов
 _OLD_META = Path.home() / ".claude" / "remote-control" / "desk_meta.json"   # рабочий пульт на этом ПК (только чтение)
-META_FILE = _OWN_META if (_OWN_META.exists() or not _OLD_META.exists()) else _OLD_META
+_PERSONAL = Path.home() / ".claude" / "remote-control" / "core2"          # личный пульт на этом ПК (только чтение)
+EXTERN_OWN = _PERSONAL / "own.json"    # чаты, которые он создал и переносил
+META_FILE = next((p for p in (_OWN_META, _PERSONAL / "meta.json", _OLD_META) if p.exists()), _OWN_META)
 ensure_key()
 
 

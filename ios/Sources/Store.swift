@@ -163,6 +163,9 @@ final class Store {
         switch ev.type {
         case "hello":
             if ev.rev != rev { await loadChats() }
+            // связь восстановилась (или вернулись в приложение) — открытый чат тоже перечитываем
+            feedSid = nil
+            feedTick += 1
         case "run":
             guard let sid = ev.sid else { return }
             if ev.state == "idle" { run[sid] = nil } else { run[sid] = ev.state }

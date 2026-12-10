@@ -18,7 +18,7 @@ if os.environ.get("PULT_DATA"):
 DATA.mkdir(parents=True, exist_ok=True)
 
 KEY_FILE = DATA / "main_key.dat"
-PORT = int(os.environ.get("PULT_PORT") or 8790)
+PORT = int(os.environ.get("PULT_PORT") or 8890)     # не 8790: на этом порту часто уже кто-то сидит
 
 
 def ensure_key():

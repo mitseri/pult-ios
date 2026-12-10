@@ -471,12 +471,20 @@ def rebuild_chats(con, meta, procs=None):
                      read_at, sess[have[-1]]["ctx"], "" if archive else last_ask(con, have[-1])))
 
 
-def load_own():
+def _read_json(f):
     try:
-        j = json.loads(OWN_FILE.read_text(encoding="utf-8"))
+        j = json.loads(f.read_text(encoding="utf-8"))
         return j if isinstance(j, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def load_own():
+    """Свои чаты и переезды; если на ПК есть личный пульт — плюс его (своё важнее). Без этого его чаты считались бы служебными."""
+    out = _read_json(auth.EXTERN_OWN)
+    for k, v in _read_json(OWN_FILE).items():
+        out[k] = {**out[k], **v} if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
 
 
 # ---------- цикл ----------
@@ -540,7 +548,7 @@ def run():
                 con.execute("DELETE FROM sessions WHERE sid=?", (sid,))
             if seen_run != _run_ver:
                 seen_run, changed = _run_ver, True
-            mark = (_mtime(auth.META_FILE), _mtime(READ_FILE), _mtime(OWN_FILE))
+            mark = (_mtime(auth.META_FILE), _mtime(READ_FILE), _mtime(OWN_FILE), _mtime(auth.EXTERN_OWN))
             if mark != seen_meta:
                 m = auth.load_meta()
                 if m is not None:
