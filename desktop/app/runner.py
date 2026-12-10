@@ -203,7 +203,8 @@ def foreign(sid):
                 continue
             cmd = p.cmdline()
             parent = p.parent()
-            old_pult = bool(parent and "-p" in cmd and "--input-format" in cmd and any("rc_bot.py" in a for a in parent.cmdline()))
+            old_pult = bool(parent and "-p" in cmd and "--input-format" in cmd and any(
+                a.replace("\\", "/").endswith(("rc_bot.py", "remote-control/core2/runner.py")) for a in parent.cmdline()))
             return {"proc": p, "old_pult": old_pult, "idle": j.get("status") == "idle"}
         except (OSError, ValueError, KeyError, TypeError, psutil.Error):
             pass
@@ -222,18 +223,16 @@ def kill_tree(pid):
         pass
 
 
-def claim(sid, takeover):
-    """Можно ли писать в чат. Возвращает None или ответ с отказом / просьбой подтвердить перехват."""
+def claim(sid):
+    """Можно ли писать в чат. None — можно, иначе ответ с отказом."""
     f = foreign(sid)
     if not f:
         return None
     if not f["old_pult"]:
         return {"error": "Этот чат сейчас открыт в другом окне (VS Code или телефон). Закрой его там — и пиши отсюда."}
     if not f["idle"]:
-        return {"error": "Этот чат сейчас отвечает в старом пульте. Подожди, пока закончит."}
-    if not takeover:
-        return {"need": "takeover", "msg": "Этот чат держит открытым старый пульт (сейчас простаивает). Перенять его сюда? "
-                                           "Фоновые помощники и расписания этого чата в старом пульте остановятся."}
+        return {"error": "Этот чат сейчас отвечает в старом пульте. Подожди, пока закончит, и отправь ещё раз."}
+    # старый пульт простаивает — забираем чат сразу: написать отсюда и есть просьба его перенять
     kill_tree(f["proc"].pid)
     log(f"чат {sid[:8]} перенят у старого пульта")
     return None
@@ -635,7 +634,7 @@ def dispatch():
     while QUEUE and running() < RUN_MAX:
         job = QUEUE[0]
         try:
-            refused = claim(job["sid"], False)
+            refused = claim(job["sid"])
             if refused:
                 QUEUE.pop(0)
                 set_state(job["sid"], "error", "Не отправлено (чат занят в другом окне): " + " / ".join(job["texts"])[:200])
@@ -666,7 +665,7 @@ def cmd_send(d):
     if not cwd or not Path(cwd).is_dir():
         return {"error": "Папка этого чата пропала."}
     project_hint[sid] = str(d.get("project") or project_hint.get(sid, ""))
-    refused = claim(sid, bool(d.get("takeover")))
+    refused = claim(sid)
     if refused:
         return refused
     pr = PROCS.get(sid)
@@ -769,7 +768,7 @@ def cmd_roll(d):
     cwd = str(d.get("cwd") or "") or (OWN["chats"].get(sid) or {}).get("cwd", "")
     if not cwd or not Path(cwd).is_dir():
         return {"error": "Папка этого чата пропала."}
-    refused = claim(sid, bool(d.get("takeover")))
+    refused = claim(sid)
     if refused:
         return refused
     pr = PROCS.get(sid)
