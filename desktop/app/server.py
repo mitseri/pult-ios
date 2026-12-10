@@ -20,6 +20,7 @@ import rules
 import auth
 import bridge
 import db
+import board
 import extra
 import swr
 import indexer
@@ -134,7 +135,7 @@ GET = {"/api/chats": chats, "/api/feed": feed,
        "/api/projects": lambda q: actions.projects(con(), q), "/api/vybor": lambda q: actions.vybor_get(con(), q),
        "/api/screens": screen.screens, "/api/settings": notify.settings, "/api/devices": pair.devices,
        "/api/prefs": lambda q: actions.prefs_get(con(), q), "/api/rules": rules.list_rules, "/api/search": lambda q: actions.search(con(), q),
-       "/api/limits": extra.limits, "/api/later": work.later_get, "/api/ls": pcctl.ls}
+       "/api/limits": extra.limits, "/api/board": board.get, "/api/later": work.later_get, "/api/ls": pcctl.ls}
 POST = {"/api/read": mark_read,
         "/api/send": lambda d: actions.send(con(), d), "/api/new": lambda d: actions.new_chat(con(), d),
         "/api/stop": lambda d: actions.stop(con(), d), "/api/prefs": lambda d: actions.prefs_set(con(), d),
@@ -147,6 +148,7 @@ POST = {"/api/read": mark_read,
         "/api/screen/ctrl": screen.set_ctrl, "/api/screen/mouse": screen.mouse,
         "/api/screen/key": screen.key, "/api/screen/text": screen.text,
         "/api/devices/del": pair.delete,
+        "/api/board": board.save,
         "/api/fs": pcctl.act, "/api/power": pcctl.power,
         "/api/later": work.later_add, "/api/later/del": work.later_del}
 PAIR = {}                   # вход по коду из Telegram был только в личном пульте
