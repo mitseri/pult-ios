@@ -6,7 +6,9 @@ import ctypes
 import os
 import threading
 import re
+import shutil
 import subprocess
+from pathlib import Path
 
 import files
 from paths import DATA, WIN
@@ -95,8 +97,25 @@ def act(d):
         t = dst / p.name
         if t.exists():
             raise ValueError("Там уже есть файл с таким именем.")
-        os.replace(p, t) if p.drive == t.drive else __import__("shutil").move(str(p), str(t))
+        os.replace(p, t) if p.drive == t.drive else shutil.move(str(p), str(t))
         log(f"файлы: перемещено {p.name} → {dst}")
+        return {"ok": True, "path": str(t)}
+    if a == "put":                          # файл, только что присланный с телефона, — в выбранную папку
+        import actions
+        src = Path(str(d.get("p") or "")).resolve()
+        if src.parent not in (actions.PHOTOS.resolve(), actions.INBOX.resolve()) or not src.is_file():
+            raise ValueError("Файл не найден, загрузи заново.")
+        dst = files.dl_path(d.get("to"), want_dir=True)
+        name = Path(_name(d.get("name")))
+        t = dst / name.name
+        for i in range(2, 100):
+            if not t.exists():
+                break
+            t = dst / f"{name.stem} ({i}){name.suffix}"
+        if t.exists():
+            raise ValueError("Там уже есть файл с таким именем.")
+        shutil.move(str(src), str(t))
+        log(f"файлы: с телефона {t.name} → {dst}")
         return {"ok": True, "path": str(t)}
     if a == "mkdir":
         dst = files.dl_path(d.get("to"), want_dir=True)

@@ -1,5 +1,8 @@
 import SwiftUI
 import UIKit
+import PhotosUI
+import QuickLook
+import UniformTypeIdentifiers
 
 // MARK: - Компьютер: экран, файлы, питание
 
@@ -251,6 +254,22 @@ private struct FItem: Identifiable, Hashable {
     var id: String { path }
 }
 
+/// «Файлы» из меню — тот же проводник, что и на вкладке «Компьютер».
+struct FilesView: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if !store.online && !store.demo { OfflineBanner().padding(.horizontal, 14) }
+            FilesPane().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .padding(.top, 6)
+        .background { GlassBackdrop(animated: false) }
+        .navigationTitle("Файлы")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 private struct FilesPane: View {
     @Environment(Store.self) private var store
     @State private var dir = ""
@@ -266,6 +285,16 @@ private struct FilesPane: View {
     @State private var trashing: FItem?
     @State private var making = false
     @State private var shared: URL?
+    @State private var preview: URL?
+    @State private var query = ""
+    @State private var pickingPhotos = false
+    @State private var pickingFile = false
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var sending: String?
+
+    private var found: [FItem] {
+        query.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -278,6 +307,13 @@ private struct FilesPane: View {
                 Spacer(minLength: 4)
                 if loading { ProgressView().controlSize(.small) }
                 if !dir.isEmpty {
+                    Menu {
+                        Button { pickingPhotos = true } label: { Label("Фото или видео", systemImage: "photo") }
+                        Button { pickingFile = true } label: { Label("Файл", systemImage: "doc") }
+                    } label: { Image(systemName: "square.and.arrow.up").frame(width: 34, height: 34) }
+                        .pGlass(12, interactive: true)
+                        .disabled(sending != nil)
+                        .accessibilityLabel("Загрузить с телефона в эту папку")
                     Button { newName = ""; making = true } label: { Image(systemName: "folder.badge.plus") }
                         .frame(width: 34, height: 34).pGlass(12, interactive: true)
                 }
@@ -286,14 +322,38 @@ private struct FilesPane: View {
 
             if let error { Text(error).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal, 14).lineLimit(2) }
 
+            if let sending {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Отправляю: \(sending)").font(.footnote).foregroundStyle(Color.pFog).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+            }
+
+            if items.count > 6 {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Color.pDim)
+                    TextField("Найти в этой папке", text: $query)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().foregroundStyle(Color.pText)
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.pDim) }
+                    }
+                }
+                .font(.subheadline)
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .pGlass(14)
+                .padding(.horizontal, 14)
+            }
+
             ScrollView {
                 LazyVStack(spacing: 6) {
-                    ForEach(items) { f in
+                    ForEach(found) { f in
                         Button { if f.dir { Task { await open(f.path) } } else { picked = f } } label: { row(f) }
                             .buttonStyle(GlassPress())
                             .contextMenu { if !dir.isEmpty { menu(f) } }
                     }
-                    if items.isEmpty && !loading { Text("Пусто").font(.footnote).foregroundStyle(Color.pDim).padding(.top, 30) }
+                    if found.isEmpty && !loading { Text(query.isEmpty ? "Пусто" : "Не нашлось").font(.footnote).foregroundStyle(Color.pDim).padding(.top, 30) }
                 }
                 .padding(.horizontal, 14).padding(.bottom, moving == nil ? 16 : 80)
             }
@@ -331,10 +391,17 @@ private struct FilesPane: View {
         .confirmationDialog("Убрать «\(trashing?.name ?? "")» в Корзину на компе?", isPresented: Binding(get: { trashing != nil }, set: { if !$0 { trashing = nil } }), titleVisibility: .visible) {
             Button("В корзину", role: .destructive) { if let t = trashing { Task { await act(["a": "trash", "p": t.path]) } } }
         }
+        .quickLookPreview($preview)
+        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .onChange(of: photos) { _, picked in Task { await sendPhotos(picked) } }
+        .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { Task { await sendFiles(urls) } }
+        }
         .sheet(item: Binding(get: { shared.map { SharedFile(url: $0) } }, set: { shared = $0?.url })) { s in ShareSheet(url: s.url) }
     }
 
     @ViewBuilder private func menu(_ f: FItem) -> some View {
+        if !f.dir { Button { Task { await download(f, look: true) } } label: { Label("Посмотреть", systemImage: "eye") } }
         Button { Task { await act(["a": "open", "p": f.path]) } } label: { Label("Открыть на компе", systemImage: "desktopcomputer") }
         if !f.dir { Button { Task { await download(f) } } label: { Label("Скачать на телефон", systemImage: "square.and.arrow.down") } }
         Button { newName = f.name; renaming = f } label: { Label("Переименовать", systemImage: "pencil") }
@@ -375,6 +442,7 @@ private struct FilesPane: View {
     }
 
     private func open(_ path: String) async {
+        if path != dir { query = "" }
         if store.demo {
             dir = #"C:\Users\demo\Downloads"#; up = ""; title = "Загрузки"
             items = Demo.files.map { FItem(name: $0.0, path: $0.0, dir: $0.1, mb: $0.2) }
@@ -408,7 +476,53 @@ private struct FilesPane: View {
         } catch { self.error = (error as? APIError)?.message ?? error.localizedDescription }
     }
 
-    private func download(_ f: FItem) async {
+    private func sendPhotos(_ picked: [PhotosPickerItem]) async {
+        guard !picked.isEmpty else { return }
+        photos = []
+        let to = dir
+        let stamp = Int(Date().timeIntervalSince1970)
+        var failed: String?
+        for (i, it) in picked.enumerated() {
+            let ext = it.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
+            let name = "iPhone_\(stamp)_\(i + 1).\(ext)"
+            sending = name
+            if let data = try? await it.loadTransferable(type: Data.self) {
+                failed = await put(data, name, to) ?? failed
+            } else { failed = "Не получилось взять фото из галереи" }
+        }
+        sending = nil
+        await open(dir)
+        if let failed { error = failed }
+    }
+
+    private func sendFiles(_ urls: [URL]) async {
+        let to = dir
+        var failed: String?
+        for u in urls {
+            sending = u.lastPathComponent
+            let access = u.startAccessingSecurityScopedResource()
+            let data = try? Data(contentsOf: u, options: .mappedIfSafe)
+            if let data { failed = await put(data, u.lastPathComponent, to) ?? failed }
+            else { failed = "Не получилось прочитать файл" }
+            if access { u.stopAccessingSecurityScopedResource() }
+        }
+        sending = nil
+        await open(dir)
+        if let failed { error = failed }
+    }
+
+    /// Файл уезжает на комп и перекладывается в папку. Возвращает текст ошибки, если не вышло.
+    private func put(_ data: Data, _ name: String, _ to: String) async -> String? {
+        if store.demo { return nil }
+        if data.count > 300 * 1024 * 1024 { return "«\(name)» больше 300 МБ — так не отправить" }
+        do {
+            let tmp = try await store.api.upload(data, name: name)
+            _ = try await store.api.post("/api/fs", ["a": "put", "p": tmp, "to": to, "name": name]) as PCOK
+            return nil
+        } catch { return (error as? APIError)?.message ?? error.localizedDescription }
+    }
+
+    private func download(_ f: FItem, look: Bool = false) async {
         loading = true
         defer { loading = false }
         do {
@@ -416,7 +530,7 @@ private struct FilesPane: View {
             let d = try await store.api.data("/api/oldfile?p=" + q)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(f.name)
             try d.write(to: url, options: .atomic)
-            shared = url
+            if look { preview = url } else { shared = url }
         } catch { self.error = (error as? APIError)?.message ?? "Не скачалось" }
     }
 }
