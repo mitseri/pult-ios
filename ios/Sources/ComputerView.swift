@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 struct ComputerView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var tab = CommandLine.arguments.contains("-pcfiles") ? 1 : CommandLine.arguments.contains("-pcpower") ? 2 : 0
+    @State private var tab = CommandLine.arguments.contains("-pcfiles") ? 1 : CommandLine.arguments.contains("-pcpower") ? 2 : CommandLine.arguments.contains("-pcsys") ? 3 : 0
 
     var body: some View {
             VStack(spacing: 12) {
@@ -17,6 +17,7 @@ struct ComputerView: View {
                     Text("Экран").tag(0)
                     Text("Файлы").tag(1)
                     Text("Питание").tag(2)
+                    Text("Система").tag(3)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 14)
@@ -25,6 +26,7 @@ struct ComputerView: View {
                     switch tab {
                     case 0: ScreenPane()
                     case 1: FilesPane()
+                    case 3: SystemPane()
                     default: PowerPane()
                     }
                 }
@@ -352,6 +354,12 @@ private struct FilesPane: View {
                         Button { if f.dir { Task { await open(f.path) } } else { picked = f } } label: { row(f) }
                             .buttonStyle(GlassPress())
                             .contextMenu { if !dir.isEmpty { menu(f) } }
+                            .confirmationDialog(f.name, isPresented: Binding(get: { picked?.path == f.path }, set: { if !$0 { picked = nil } }), titleVisibility: .visible) {
+                                menu(f)
+                            }
+                            .confirmationDialog("Убрать «\(f.name)» в Корзину на компе?", isPresented: Binding(get: { trashing?.path == f.path }, set: { if !$0 { trashing = nil } }), titleVisibility: .visible) {
+                                Button("В корзину", role: .destructive) { Task { await act(["a": "trash", "p": f.path]) } }
+                            }
                     }
                     if found.isEmpty && !loading { Text(query.isEmpty ? "Пусто" : "Не нашлось").font(.footnote).foregroundStyle(Color.pDim).padding(.top, 30) }
                 }
@@ -375,9 +383,6 @@ private struct FilesPane: View {
         }
         .animation(.snappy, value: moving)
         .task { if items.isEmpty { await open("") } }
-        .confirmationDialog(picked?.name ?? "", isPresented: Binding(get: { picked != nil }, set: { if !$0 { picked = nil } }), titleVisibility: .visible, presenting: picked) { f in
-            menu(f)
-        }
         .alert("Новое имя", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Имя", text: $newName)
             Button("Отмена", role: .cancel) {}
@@ -387,9 +392,6 @@ private struct FilesPane: View {
             TextField("Название", text: $newName)
             Button("Отмена", role: .cancel) {}
             Button("Создать") { Task { await act(["a": "mkdir", "to": dir, "name": newName]) } }
-        }
-        .confirmationDialog("Убрать «\(trashing?.name ?? "")» в Корзину на компе?", isPresented: Binding(get: { trashing != nil }, set: { if !$0 { trashing = nil } }), titleVisibility: .visible) {
-            Button("В корзину", role: .destructive) { if let t = trashing { Task { await act(["a": "trash", "p": t.path]) } } }
         }
         .quickLookPreview($preview)
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
@@ -586,16 +588,14 @@ private struct PowerPane: View {
                     tile("speaker.wave.3.fill", "Громче", "vol+")
                     tile("speaker.slash.fill", "Без звука", "mute")
                     tile("playpause.fill", "Пауза / играть", "play")
+                    tile("backward.fill", "Прошлый трек", "prev")
+                    tile("forward.fill", "Следующий трек", "next")
                 }
                 if let done { Text(done).font(.footnote).foregroundStyle(Color.pMint) }
                 if let error { Text(error).font(.footnote).foregroundStyle(Color.pCoral) }
             }
             .padding(.horizontal, 14).padding(.bottom, 20)
         }
-        .confirmationDialog(ask == "off" ? "Выключить компьютер через минуту?" : "Перезагрузить компьютер через минуту?",
-                            isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), titleVisibility: .visible) {
-            Button(ask == "off" ? "Выключить" : "Перезагрузить", role: .destructive) { if let a = ask { Task { await power(a) } } }
-        } message: { Text("Пульт и все чаты на компе остановятся. Отменить можно в течение минуты.") }
     }
 
     private func section(_ t: String) -> some View {
@@ -613,6 +613,10 @@ private struct PowerPane: View {
             .pGlass(18, interactive: true)
         }
         .buttonStyle(GlassPress())
+        .confirmationDialog(a == "off" ? "Выключить компьютер через минуту?" : "Перезагрузить компьютер через минуту?",
+                            isPresented: Binding(get: { ask == a }, set: { if !$0 { ask = nil } }), titleVisibility: .visible) {
+            Button(a == "off" ? "Выключить" : "Перезагрузить", role: .destructive) { Task { await power(a) } }
+        } message: { Text("Пульт и все чаты на компе остановятся. Отменить можно в течение минуты.") }
     }
 
     private func power(_ a: String) async {

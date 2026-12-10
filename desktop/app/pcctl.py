@@ -165,8 +165,8 @@ def _mac_power(d, a):
     elif a in ("vol+", "vol-"):
         sign = "+" if a == "vol+" else "-"
         _osa(f"set volume output volume ((output volume of (get volume settings)) {sign} 10)")
-    elif a == "play":
-        raise ValueError("Пауза на Mac пока не поддерживается.")
+    elif a in ("play", "next", "prev"):
+        raise ValueError("Управление музыкой на Mac пока не поддерживается.")
     else:
         raise ValueError("Неизвестное действие.")
     log(f"питание: {a}")
@@ -200,8 +200,8 @@ def power(d):
     elif a in ("vol+", "vol-"):
         for _ in range(5):
             _vk(0xAF if a == "vol+" else 0xAE)
-    elif a == "play":
-        _vk(0xB3)
+    elif a in ("play", "next", "prev"):
+        _vk({"play": 0xB3, "next": 0xB0, "prev": 0xB1}[a])
     else:
         raise ValueError("Неизвестное действие.")
     log(f"питание: {a}")

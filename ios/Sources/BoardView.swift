@@ -57,10 +57,6 @@ struct BoardView: View {
             Button { picking = true } label: { Image(systemName: "plus") }.accessibilityLabel("Добавить чат на доску")
         }
         .sheet(isPresented: $picking) { picker }
-        .confirmationDialog("Убрать чат с доски?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                            titleVisibility: .visible, presenting: removing) { c in
-            Button("Убрать вместе с задачами", role: .destructive) { Task { await op(["op": "unpin", "chat": c.id]) } }
-        } message: { _ in Text("Сам чат останется на месте.") }
         .refreshable { await load() }
         .task { await load() }
     }
@@ -88,6 +84,10 @@ struct BoardView: View {
                     Image(systemName: "ellipsis").foregroundStyle(Color.pFog).frame(width: 32, height: 24)
                 }
                 .accessibilityLabel("Действия с карточкой")
+                .confirmationDialog("Убрать чат с доски?", isPresented: Binding(get: { removing?.id == c.id }, set: { if !$0 { removing = nil } }),
+                                    titleVisibility: .visible) {
+                    Button("Убрать вместе с задачами", role: .destructive) { Task { await op(["op": "unpin", "chat": c.id]) } }
+                } message: { Text("Сам чат останется на месте.") }
             }
             if let last = c.last_text, !last.isEmpty {
                 Text(last).font(.footnote).foregroundStyle(Color.pFog).lineLimit(2)

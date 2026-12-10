@@ -191,9 +191,10 @@ struct ChatListView: View {
                     }
                     if isOpen {
                         chatList(items).padding(.bottom, 10)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .transition(.opacity)
                     }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .pGlass(18)
                 .padding(.horizontal, 16)
             }
@@ -310,7 +311,7 @@ struct Summary: View {
                     }
                 }
                 .padding(.horizontal, 14).padding(.bottom, 12)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.opacity)
             }
         }
         .task(id: open) {
@@ -321,6 +322,7 @@ struct Summary: View {
                 try? await Task.sleep(for: .seconds(open ? 5 : 60))
             } while !Task.isCancelled
         }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .pGlass(20)
         .padding(.horizontal, 16)
     }

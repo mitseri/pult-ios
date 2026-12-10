@@ -24,6 +24,7 @@ import board
 import extra
 import ideas
 import swr
+import system
 import indexer
 import notify
 import pair
@@ -136,7 +137,8 @@ GET = {"/api/chats": chats, "/api/feed": feed,
        "/api/projects": lambda q: actions.projects(con(), q), "/api/vybor": lambda q: actions.vybor_get(con(), q),
        "/api/screens": screen.screens, "/api/settings": notify.settings, "/api/devices": pair.devices,
        "/api/prefs": lambda q: actions.prefs_get(con(), q), "/api/rules": rules.list_rules, "/api/search": lambda q: actions.search(con(), q),
-       "/api/limits": extra.limits, "/api/board": board.get, "/api/ideas": ideas.get, "/api/later": work.later_get, "/api/ls": pcctl.ls}
+       "/api/limits": extra.limits, "/api/board": board.get, "/api/ideas": ideas.get, "/api/later": work.later_get, "/api/ls": pcctl.ls,
+       "/api/pc/info": system.info, "/api/pc/junk": system.junk}
 POST = {"/api/read": mark_read,
         "/api/send": lambda d: actions.send(con(), d), "/api/new": lambda d: actions.new_chat(con(), d),
         "/api/stop": lambda d: actions.stop(con(), d), "/api/prefs": lambda d: actions.prefs_set(con(), d),
@@ -150,7 +152,7 @@ POST = {"/api/read": mark_read,
         "/api/screen/key": screen.key, "/api/screen/text": screen.text,
         "/api/devices/del": pair.delete,
         "/api/board": board.save, "/api/ideas": ideas.save,
-        "/api/fs": pcctl.act, "/api/power": pcctl.power,
+        "/api/fs": pcctl.act, "/api/power": pcctl.power, "/api/pc": system.act,
         "/api/later": work.later_add, "/api/later/del": work.later_del}
 PAIR = {}                   # вход по коду из Telegram был только в личном пульте
 
@@ -160,7 +162,8 @@ def gate(path, fn):
     kinds = {"/api/rules/pc": ("rules", "Телефон хочет изменить файл правил Claude на этом компьютере."),
              "/api/power": ("power", "Телефон хочет заблокировать, усыпить или выключить компьютер."),
              "/api/screen/ctrl": ("screen", "Телефон хочет управлять мышью и клавиатурой этого компьютера."),
-             "/api/fs": ("fs", "Телефон хочет открыть или удалить файл на этом компьютере.")}
+             "/api/fs": ("fs", "Телефон хочет открыть или удалить файл на этом компьютере."),
+             "/api/pc": ("pc", "Телефон хочет читать или менять буфер обмена, закрывать программы и убирать файлы в Корзину.")}
     if path not in kinds:
         return fn
     kind, text = kinds[path]
@@ -170,13 +173,15 @@ def gate(path, fn):
             return fn(d)
         if path == "/api/screen/ctrl" and d.get("on") is not True:
             return fn(d)
+        if path == "/api/pc" and d.get("a") == "scan":      # поиск ничего не меняет
+            return fn(d)
         if not access.confirm(kind, text):
             raise ValueError("Не разрешено на компьютере.")
         return fn(d)
     return run
 
 
-BIG = {"/api/rules/save", "/api/rules/pc", "/api/send", "/api/new", "/api/vybor", "/api/screen/text"}
+BIG = {"/api/rules/save", "/api/rules/pc", "/api/send", "/api/new", "/api/vybor", "/api/screen/text", "/api/pc"}
 
 
 class Handler(BaseHTTPRequestHandler):
