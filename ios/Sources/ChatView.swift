@@ -10,6 +10,7 @@ struct ChatView: View {
     @State private var attached: [String] = []        // пути файлов на компе
     @State private var uploading = 0
     @State private var sending = false
+    @State private var sendTail: Task<Bool, Never>?   // очередь отправки: сообщения уходят по порядку, не мешая друг другу
     @State private var error: String?
     @State private var recorder = VoiceRecorder()
     @State private var voiceDraft: VoiceNote?
@@ -144,7 +145,6 @@ struct ChatView: View {
                     .pGlass(16)
             }
             .foregroundStyle(Color.pText)
-            .disabled(sending)
             Spacer()
         }
         .padding(.horizontal, 12)
@@ -214,7 +214,7 @@ struct ChatView: View {
                         Button { Task { await send(nil) } } label: {
                             Image(systemName: "arrow.up.circle.fill").font(.title).foregroundStyle(Color.pText)
                         }
-                        .disabled(sending || uploading > 0)
+                        .disabled(uploading > 0)
                         .contextMenu {
                             Button { laterBody = composed(nil); showLater = true } label: { Label("Отправить позже…", systemImage: "clock") }
                         }
@@ -292,19 +292,27 @@ struct ChatView: View {
         let body = composed(choice)
         guard !body.isEmpty else { return false }
         if store.demo { store.askPC = true; return false }
-        sending = true
-        defer { sending = false }
-        do {
-            struct R: Decodable { var state: String? }
-            let _: R = try await store.api.post("/api/send", ["chat": chatID, "text": body, "cid": UUID().uuidString])
-            if choice == nil { text = ""; attached = []; skill = nil }
-            error = nil
-            feed.append(FeedItem(k: "local.\(feed.count)", who: "me", at: Date().timeIntervalSince1970, text: body))
-            return true
-        } catch {
-            self.error = error.localizedDescription
-            return false
+        // Сообщение сразу появляется в ленте, поле очищается — можно писать следующее, пока первое уходит.
+        let saved = (text, attached, skill)
+        if choice == nil { text = ""; attached = []; skill = nil }
+        error = nil
+        feed.append(FeedItem(k: "local.\(feed.count)", who: "me", at: Date().timeIntervalSince1970, text: body))
+        let prev = sendTail
+        let id = chatID
+        let cid = UUID().uuidString
+        sendTail = Task { @MainActor in
+            _ = await prev?.value
+            do {
+                struct R: Decodable { var state: String? }
+                let _: R = try await store.api.post("/api/send", ["chat": id, "text": body, "cid": cid])
+                return true
+            } catch {
+                self.error = "Не отправилось: " + error.localizedDescription
+                if choice == nil, text.isEmpty { (text, attached, skill) = saved }   // вернуть текст, чтобы не потерять
+                return false
+            }
         }
+        return true
     }
 
     private func stop() async {
