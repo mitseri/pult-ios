@@ -15,6 +15,7 @@ struct ChatView: View {
     @State private var voiceDraft: VoiceNote?
     @State private var transcribing = false
     @State private var cancelling = false
+    @State private var locked = false
     @GestureState private var holding = false
     @State private var vybor: VyborRef?
     @State private var skill: Skill?
@@ -54,7 +55,7 @@ struct ChatView: View {
         .onChange(of: PushHub.shared.replyText) { _, _ in
             if let t = PushHub.shared.takeReply(for: chatID) { Task { await send(t) } }
         }
-        .onDisappear { _ = recorder.stop(keep: false); VoicePlayer.shared.stop() }
+        .onDisappear { locked = false; _ = recorder.stop(keep: false); VoicePlayer.shared.stop() }
         .onChange(of: photos) { _, items in Task { await attach(items) } }
     }
 
@@ -328,9 +329,9 @@ struct ChatView: View {
 
     // MARK: голосовое
 
-    /// Держишь — пишет, отпустил — готово, свайп влево — удалить.
+    /// Держишь — пишет, отпустил — готово, свайп влево — удалить, вверх — закрепить и убрать палец.
     private var micButton: some View {
-        Image(systemName: "mic.circle.fill").font(.title)
+        Image(systemName: locked ? "stop.circle.fill" : "mic.circle.fill").font(.title)
             .foregroundStyle(recorder.on ? (cancelling ? Color.pFog : Color.pMint) : Color.pText)
             .scaleEffect(recorder.on ? 1.5 : 1)
             .animation(.snappy, value: recorder.on)
@@ -338,18 +339,44 @@ struct ChatView: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .updating($holding) { _, state, _ in state = true }
-                    .onChanged { cancelling = $0.translation.width < -80 }
+                    .onChanged { g in
+                        guard recorder.on, !locked else { return }
+                        if g.translation.height < -60 {
+                            cancelling = false
+                            locked = true
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        } else {
+                            cancelling = g.translation.width < -80
+                        }
+                    }
             )
             .onChange(of: holding) { _, down in
                 if down {
-                    cancelling = false
-                    error = recorder.start()
-                } else {
+                    if locked {
+                        finishVoice(keep: true)
+                    } else {
+                        cancelling = false
+                        error = recorder.start()
+                    }
+                } else if !locked {
                     finishVoice(keep: !cancelling)
                 }
             }
-            .accessibilityLabel("Голосовое")
-            .accessibilityHint("Держи, пока говоришь")
+            .overlay(alignment: .top) {
+                if recorder.on && !locked {
+                    VStack(spacing: 4) {
+                        Image(systemName: "lock.fill")
+                        Image(systemName: "chevron.up")
+                    }
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Color.pText)
+                    .padding(.vertical, 10).frame(width: 36)
+                    .pGlass(18)
+                    .offset(y: -76)
+                    .allowsHitTesting(false)
+                }
+            }
+            .accessibilityLabel(locked ? "Закончить запись" : "Голосовое")
+            .accessibilityHint(locked ? "" : "Держи, пока говоришь. Проведи вверх, чтобы закрепить")
     }
 
     private var recordingStrip: some View {
@@ -357,8 +384,15 @@ struct ChatView: View {
             Circle().fill(Color.red).frame(width: 9, height: 9)
             Text(VoiceWave.clock(recorder.seconds)).font(.body.monospacedDigit()).foregroundStyle(Color.pText)
             Spacer()
-            Text(cancelling ? "Отпусти — удалю" : "‹ влево — отмена")
-                .font(.footnote).foregroundStyle(Color.pFog)
+            if locked {
+                Button { finishVoice(keep: false) } label: {
+                    Label("Удалить", systemImage: "trash").font(.footnote.weight(.semibold)).foregroundStyle(Color.pFog)
+                        .frame(height: 38)
+                }
+            } else {
+                Text(cancelling ? "Отпусти — удалю" : "‹ влево — отмена")
+                    .font(.footnote).foregroundStyle(Color.pFog)
+            }
         }
         .padding(.horizontal, 12)
         .frame(height: 38)
@@ -401,6 +435,7 @@ struct ChatView: View {
 
     private func finishVoice(keep: Bool) {
         guard recorder.on else { return }
+        locked = false
         guard let note = recorder.stop(keep: keep) else {
             if keep { error = "Держи кнопку, пока говоришь." }
             return
