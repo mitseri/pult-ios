@@ -179,6 +179,12 @@ final class RelayConn {
         let ws = URLSession.shared.webSocketTask(with: url)
         ws.maximumMessageSize = 4 << 20
         ws.resume()
+        // Рукопожатие не должно висеть: без этого «Подключаюсь…» могло тянуться минутами и держало все запросы.
+        let watchdog = Task {
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            ws.cancel(with: .goingAway, reason: nil)
+        }
+        defer { watchdog.cancel() }
         do {
             let hello = try await recvJSON(ws)
             guard hello["t"] as? String == "hello" else { throw APIError(message: "Ретранслятор не ответил") }
@@ -213,14 +219,18 @@ final class RelayConn {
 
     private func pingLoop(_ ws: URLSessionWebSocketTask) async {
         while self.ws === ws {
-            try? await Task.sleep(nanoseconds: 20_000_000_000)
-            guard self.ws === ws else { return }
-            let sent = Date()
-            Task { try? await ws.send(.string("ping")) }
-            try? await Task.sleep(nanoseconds: 10_000_000_000)
-            // Ответа нет — связь мёртвая (сменилась сеть, телефон спал): рвём, подключимся заново.
-            if self.ws === ws, lastSeen < sent { drop() }
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            await probe(ws)
         }
+    }
+
+    /// Ответа на ping нет — связь мёртвая (сменилась сеть, телефон спал): рвём, подключимся заново.
+    private func probe(_ ws: URLSessionWebSocketTask) async {
+        guard self.ws === ws else { return }
+        let sent = Date()
+        Task { try? await ws.send(.string("ping")) }
+        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        if self.ws === ws, lastSeen < sent { drop() }
     }
 
     private func readLoop(_ ws: URLSessionWebSocketTask) async {
@@ -293,6 +303,8 @@ final class RelayConn {
 
     private func once(method: String, path: String, body: Data?, ctype: String?, headers: [String: String]) async throws -> (Int, Data) {
         try await ensure()
+        // Связь давно молчала — сразу проверить, жива ли, а не ждать ответа две минуты.
+        if let w = ws, Date().timeIntervalSince(lastSeen) > 8 { Task { await self.probe(w) } }
         let id = nextId
         nextId += 1
         var msg: [String: Any] = ["id": id, "m": method, "p": path]

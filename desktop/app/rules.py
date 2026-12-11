@@ -150,7 +150,7 @@ def _strs(v, n=200):
     return [str(x)[:120] for x in (v if isinstance(v, list) else [])][:n]
 
 
-def list_rules(_=None):
+def list_rules(q=None):
     items = []
     for name, t in _table().items():
         if not isinstance(t, dict) or not NAME.fullmatch(name):
@@ -162,7 +162,8 @@ def list_rules(_=None):
         items.append({"id": name, "title": str(t.get("title") or name), "text": text, "all": t.get("all") is True,
                       "projects": _strs(t.get("projects")), "chats": _strs(t.get("chats"), 2000), "words": _strs(t.get("words"))})
     items.sort(key=lambda x: x["title"].lower())
-    return {"items": items, "pc": pc_rules()}
+    # pc=0 — телефону на экране выбора файлы компьютера не нужны, а весят они в разы больше самих правил
+    return {"items": items, "pc": [] if (q or {}).get("pc") == "0" else pc_rules()}
 
 
 # ---------- правила, лежащие на самом компьютере: ~/.claude/CLAUDE.md и ~/.claude/rules/*.md (Claude Code грузит их сам) ----------

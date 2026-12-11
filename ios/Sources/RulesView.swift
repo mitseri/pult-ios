@@ -37,7 +37,7 @@ struct RulesReply: Decodable { var items: [Rule]; var pc: [PCRule]? }
 enum RulesAPI {
     static func list(_ store: Store) async throws -> [Rule] {
         if store.demo { return Demo.rules }
-        let r: RulesReply = try await store.api.get("/api/rules")
+        let r: RulesReply = try await store.api.get("/api/rules?pc=0")
         return r.items
     }
     static func listAll(_ store: Store) async throws -> (mine: [Rule], pc: [PCRule]) {
@@ -322,35 +322,74 @@ struct ChatRulesView: View {
     let project: String
     @State private var rules: [Rule] = []
     @State private var on: Set<String> = []
+    @State private var saved: Set<String> = []
+    @State private var loaded = false
     @State private var error: String?
+    @State private var saver = SaveQueue()
 
     var body: some View {
             Form {
-                if rules.isEmpty {
+                if !loaded {
+                    if error == nil {
+                        HStack(spacing: 10) { ProgressView(); Text("Загружаю правила с компьютера…").foregroundStyle(Color.pFog) }
+                    }
+                } else if rules.isEmpty {
                     Text("Правил пока нет. Создайте их в разделе «Правила» в меню списка чатов.").foregroundStyle(Color.pFog)
                 } else {
-                    Section { RulePicker(rules: rules, project: project, on: $on) } footer: { Text("Новое правило Claude получит со следующим сообщением.") }
+                    Section { RulePicker(rules: rules, project: project, on: $on) } footer: { Text("Выбор сохраняется сразу. Новое правило Claude получит со следующим сообщением.") }
                 }
-                if let error { Text(error).foregroundStyle(Color.pCoral) }
+                if let error {
+                    Text(error).foregroundStyle(Color.pCoral)
+                    Button("Повторить") { Task { if loaded { save(on) } else { await load() } } }
+                }
             }
             .navigationTitle("Правила чата")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Готово") { Task { await save() } } }
+                ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } }
             }
-            .task {
-                do {
-                    rules = try await RulesAPI.list(store)
-                    on = Set(rules.filter { $0.chats.contains(chatID) }.map(\.id))
-                } catch { self.error = error.localizedDescription }
+            .task { await load() }
+            .onChange(of: on) { _, now in
+                if loaded, now != saved { save(now) }
             }
     }
 
-    private func save() async {
+    private func load() async {
+        error = nil
         do {
-            if !store.demo { try await RulesAPI.setChat(store, chat: chatID, ids: Array(on)) }
-            dismiss()
+            let list = try await RulesAPI.list(store)
+            let mine = Set(list.filter { $0.chats.contains(chatID) }.map(\.id))
+            rules = list
+            saved = mine
+            on = mine
+            loaded = true
         } catch { self.error = error.localizedDescription }
+    }
+
+    /// Сохраняет в фоне по очереди: «Готово» закрывает экран сразу, не дожидаясь компьютера.
+    private func save(_ ids: Set<String>) {
+        saved = ids
+        error = nil
+        guard !store.demo else { return }
+        let store = store, chat = chatID
+        saver.add {
+            do { try await RulesAPI.setChat(store, chat: chat, ids: Array(ids)) }
+            catch { self.error = "Не сохранилось: " + error.localizedDescription }
+        }
+    }
+}
+
+/// Запросы строго друг за другом, чтобы последний выбор не обогнал предыдущий.
+@MainActor
+final class SaveQueue {
+    private var last: Task<Void, Never>?
+    nonisolated init() {}
+    func add(_ job: @escaping @MainActor () async -> Void) {
+        let prev = last
+        last = Task { @MainActor in
+            await prev?.value
+            await job()
+        }
     }
 }
 
