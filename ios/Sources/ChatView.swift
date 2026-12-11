@@ -76,6 +76,8 @@ struct ChatView: View {
             }
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal).padding(.top, 6)
+            } else if store.showOffline && !store.demo {
+                Text("Нет связи с компьютером — переподключаюсь…").font(.footnote).foregroundStyle(Color.pAmber).padding(.horizontal).padding(.top, 6)
             }
             inputBar.dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
@@ -99,6 +101,7 @@ struct ChatView: View {
             }
         }
         .task {
+            if feed.isEmpty, !store.demo, let old: [FeedItem] = DiskCache.load("feed-" + chatID) { feed = old }
             await load()
             await countLater()
             if let t = PushHub.shared.takeReply(for: chatID) { await send(t) }
@@ -257,11 +260,14 @@ struct ChatView: View {
         if store.demo { feed = Demo.feed; return }
         do {
             let r: FeedReply = try await store.api.get("/api/feed?chat=\(chatID)&n=60")
-            if r.items != feed { feed = r.items }
-            if let last = r.items.last(where: { $0.who != "tool" }), let at = last.at { store.markRead(chatID, at: at) }
+            if r.items != feed { feed = r.items; DiskCache.save(r.items, "feed-" + chatID) }
+            if let last = r.items.last(where: { $0.who != "tool" }), let at = last.at {
+                store.markRead(chatID, at: max(at, chat?.last_at ?? 0))
+            }
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            // Моргнула связь — не пугаем: после переподключения лента дочитается сама.
+            if feed.isEmpty && store.online { self.error = error.localizedDescription }
         }
     }
 
@@ -634,7 +640,7 @@ private struct CopyCard: View {
             }
         }
         .padding(12)
-        .pGlass(16)
+        .background(Color.pPanel.opacity(0.94), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -656,11 +662,11 @@ struct Choices {
     }
 }
 
-/// Пузырь собеседника — на стекле, свой — сплошной цвет.
+/// Пузырь собеседника. Без стекла: на длинных ответах оно рвало картинку.
 private struct BubbleGlass: ViewModifier {
     let on: Bool
     func body(content: Content) -> some View {
-        if on { content.pGlass(18) } else { content }
+        if on { content.background(Color.pPanel.opacity(0.94), in: RoundedRectangle(cornerRadius: 18, style: .continuous)) } else { content }
     }
 }
 

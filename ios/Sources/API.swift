@@ -32,7 +32,7 @@ enum Keychain {
 
 // MARK: - Модели (как отвечает пульт core2)
 
-struct ChatItem: Decodable, Identifiable, Hashable {
+struct ChatItem: Codable, Identifiable, Hashable {
     let id: String
     var last_sid: String?
     var title: String?
@@ -55,7 +55,7 @@ struct ChatsReply: Decodable {
 
 struct IndexState: Decodable { var rev: Int }
 
-struct FeedItem: Decodable, Identifiable, Hashable {
+struct FeedItem: Codable, Identifiable, Hashable {
     let k: String
     let who: String
     var at: Double?

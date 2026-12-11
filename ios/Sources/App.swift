@@ -73,14 +73,14 @@ struct PultApp: App {
             .tint(.pBlue)
             .overlay { if splash { SplashView().transition(.opacity) } }
             .task {
-                try? await Task.sleep(for: .seconds(1.2))
-                withAnimation(.easeOut(duration: 0.45)) { splash = false }
+                try? await Task.sleep(for: .seconds(0.35))
+                withAnimation(.easeOut(duration: 0.25)) { splash = false }
             }
             .onAppear { let a = CommandLine.arguments; if a.contains("-demo") { theme = a.contains("-dark") ? "dark" : "light" } }
             .onAppear { KeyboardDismisser.shared.install() }
             .onChange(of: PushHub.shared.token) { _, t in if let t { Task { await store.sendPushToken(t) } } }
             .onChange(of: phase) { _, p in
-                if p == .active { store.start(); Task { await store.loadChats() }; Task { await subs.refresh() } } else if p == .background { store.stopStream() }
+                if p == .active { store.foreground(); Task { await subs.refresh() } } else if p == .background { store.background() }
             }
         }
     }

@@ -10,7 +10,8 @@ final class Store {
     var paired: Bool
     var chats: [ChatItem] = [] { didSet { updateBadge() } }
     var run: [String: String] = [:]          // sid -> working / queued / waiting_user / error
-    var online = false
+    var online = false { didSet { watchOnline() } }
+    var showOffline = false                  // связи нет дольше нескольких секунд — только тогда говорим об этом
     var feedSid: String?                     // чей чат изменился (nil — неизвестно, дочитать любой)
     var feedTick = 0                         // растёт, когда в каком-то чате что-то закончилось — лента дочитывается
     var lastError: String?
@@ -35,6 +36,7 @@ final class Store {
         }
         api = API(base: base, key: key, relay: relay)
         paired = key != nil || relay != nil
+        if paired { chats = DiskCache.load("chats") ?? [] }      // прошлый список виден сразу, пока идёт подключение
         if demo || (!paired && !CommandLine.arguments.contains("-pair")) { demo = true; paired = true; chats = Demo.chats; run = ["s1": "working"] }   // без компа — сразу демо, писать нельзя
     }
 
@@ -103,6 +105,7 @@ final class Store {
         demo = false
         chats = []
         run = [:]
+        DiskCache.clear()
     }
 
     // MARK: push-уведомления (только через ретранслятор: их шлёт link.py на ПК)
@@ -137,6 +140,7 @@ final class Store {
     func start() {
         guard paired, stream == nil, !demo else { return }
         if api.relay != nil { askPush() }
+        watchOnline()
         stream = Task { [weak self] in
             var delay: UInt64 = 1
             while !Task.isCancelled {
@@ -166,8 +170,71 @@ final class Store {
         stream?.cancel()
         stream = nil
         online = false
-        // В фоне iOS молча убивает соединение — закрываем сами, при возврате сразу откроется новое.
+        offlineTimer?.cancel()
+        offlineTimer = nil
+        showOffline = false
         api.relay?.drop()
+    }
+
+    private var offlineTimer: Task<Void, Never>?
+
+    private func watchOnline() {
+        if online {
+            offlineTimer?.cancel()
+            offlineTimer = nil
+            showOffline = false
+        } else if offlineTimer == nil {
+            offlineTimer = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(6))
+                if !Task.isCancelled { self?.showOffline = true }
+            }
+        }
+    }
+
+    // MARK: свернули / вернулись
+
+    private var leftAt: Date?
+    private var idle: Task<Void, Never>?
+    private var bgTask = UIBackgroundTaskIdentifier.invalid
+    private let keep = 25.0              // столько секунд держим связь после сворачивания (дольше iOS не даёт)
+
+    func background() {
+        leftAt = Date()
+        guard stream != nil else { return }
+        endBackgroundTask()
+        bgTask = UIApplication.shared.beginBackgroundTask { [weak self] in
+            MainActor.assumeIsolated {
+                self?.stopStream()
+                self?.endBackgroundTask()
+            }
+        }
+        idle = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(self?.keep ?? 0))
+            guard !Task.isCancelled else { return }
+            self?.stopStream()
+            self?.endBackgroundTask()
+        }
+    }
+
+    /// Вышли ненадолго — связь та же, только проверяем, жива ли. Надолго — сразу подключаемся заново.
+    func foreground() {
+        idle?.cancel()
+        idle = nil
+        endBackgroundTask()
+        if let t = leftAt, Date().timeIntervalSince(t) > keep { stopStream() }
+        leftAt = nil
+        if stream == nil {
+            start()
+        } else {
+            api.relay?.check()
+        }
+        Task { await loadChats() }
+    }
+
+    private func endBackgroundTask() {
+        guard bgTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(bgTask)
+        bgTask = .invalid
     }
 
     private func handle(_ ev: RunEvent) async {
@@ -199,6 +266,7 @@ final class Store {
             if let items = r.items {
                 chats = items
                     .sorted { (($0.pin ?? 0), $0.last_at ?? 0) > (($1.pin ?? 0), $1.last_at ?? 0) }
+                DiskCache.save(chats, "chats")
             }
             if let s = r.state { rev = s.rev }
             lastError = nil
@@ -222,15 +290,22 @@ final class Store {
         }
     }
 
-    /// Цифра на значке приложения: сколько чатов ждут (за 3 дня — так же считает компьютер).
+    /// Цифра на значке приложения: чаты, которые ждут ответа или ещё не прочитаны (так же считает компьютер).
     private func updateBadge() {
         let since = Date().timeIntervalSince1970 - 3 * 86400
-        let n = demo ? 0 : chats.filter { $0.state == "waiting_user" && ($0.archive ?? 0) == 0 && ($0.last_at ?? 0) > since }.count
+        let n = demo ? 0 : chats.filter { unread($0) || ($0.state == "waiting_user" && ($0.archive ?? 0) == 0 && ($0.last_at ?? 0) > since) }.count
         UNUserNotificationCenter.current().setBadgeCount(n, withCompletionHandler: nil)
     }
 
+    /// Новый ответ, который ещё не открывали (за 3 дня; пока чат работает — не считается).
     func unread(_ c: ChatItem) -> Bool {
-        c.last_who == "claude" && (c.read_at ?? 0) < (c.last_at ?? 0)
+        let st = status(c)
+        return st != .working && st != .queued && (c.archive ?? 0) == 0 && c.last_who == "claude"
+            && (c.read_at ?? 0) < (c.last_at ?? 0) && (c.last_at ?? 0) > Date().timeIntervalSince1970 - 3 * 86400
+    }
+
+    func markAllRead() {
+        for c in chats where unread(c) || c.state == "waiting_user" { markRead(c.id, at: c.last_at ?? 0) }
     }
 
     func markRead(_ chat: String, at: Double) {

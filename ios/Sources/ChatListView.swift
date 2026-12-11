@@ -19,10 +19,10 @@ struct ChatListView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if !store.online && !store.demo && !store.chats.isEmpty {
+                    if store.showOffline && !store.demo && !store.chats.isEmpty {
                         OfflineBanner().padding(.horizontal, 10)
                     }
-                    if let e = store.lastError {
+                    if let e = store.lastError, store.online || (store.showOffline && store.chats.isEmpty) {
                         Text(e).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal, 16)
                     }
                     if store.demo && !CommandLine.arguments.contains("-demo") { DemoBanner() }
@@ -67,8 +67,12 @@ struct ChatListView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Circle().fill(store.online ? Color.pMint : Color.pDim.opacity(0.5)).frame(width: 9, height: 9)
-                        .accessibilityLabel(store.online ? "комп на связи" : "нет связи")
+                    if !store.online && !store.showOffline && !store.demo {
+                        ProgressView().controlSize(.mini).accessibilityLabel("подключаюсь")
+                    } else {
+                        Circle().fill(store.online ? Color.pMint : Color.pDim.opacity(0.5)).frame(width: 9, height: 9)
+                            .accessibilityLabel(store.online ? "комп на связи" : "нет связи")
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { path.append(Self.pcPage) } label: { Image(systemName: "desktopcomputer") }.accessibilityLabel("Компьютер")
@@ -122,6 +126,7 @@ struct ChatListView: View {
                 Text("Светлая").tag("light")
                 Text("Тёмная").tag("dark")
             }
+            Button { store.markAllRead() } label: { Label("Прочитать всё", systemImage: "checkmark.circle") }
             Button { path.append(Self.controlPage) } label: { Label("Контроль", systemImage: "bell.badge") }
             Button { path.append(Self.helpPage) } label: { Label("Инструкция", systemImage: "book") }
             Button { path.append(Self.helperPage) } label: { Label("Помощник", systemImage: "questionmark.bubble") }
@@ -208,7 +213,8 @@ struct ChatListView: View {
                                 Spacer(minLength: 6)
                                 let busy = items.filter { store.status($0) != .free }.count
                                 if busy > 0 { Circle().fill(Color.pMint).frame(width: 7, height: 7) }
-                                if items.contains(where: { store.unread($0) }) { Circle().fill(Color.pBlue).frame(width: 7, height: 7) }
+                                let fresh = items.filter { store.unread($0) }.count
+                                if fresh > 0 { NewMark(text: "\(fresh) нов.") }
                                 Text("\(items.count)").font(.caption.monospacedDigit()).foregroundStyle(Color.pDim)
                             }
                             .padding(.leading, 14).padding(.vertical, 12)
@@ -515,10 +521,12 @@ struct ChatTile: View {
                 Text(ago(chat.last_at)).font(.caption2.monospacedDigit()).foregroundStyle(Color.pDim).lineLimit(1).fixedSize()
                 if fav { Image(systemName: "star.fill").font(.caption2).foregroundStyle(Color.pAmber) }
                 if (chat.pin ?? 0) > 0 { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.pDim) }
-                if store.unread(chat) { Circle().fill(Color.pBlue).frame(width: 8, height: 8) }
             }
             Text(chat.title ?? "Без названия").font(.subheadline.weight(.bold)).foregroundStyle(Color.pText).lineLimit(1)
-            StatusBadge(status: st)
+            HStack(spacing: 6) {
+                if store.unread(chat) { NewMark() }
+                StatusBadge(status: st)
+            }
             if let t = chat.last_text, !t.isEmpty {
                 Text((chat.last_who == "me" ? "Ты: " : "") + t).font(.caption).foregroundStyle(Color.pFog).lineLimit(2)
             }
@@ -526,6 +534,7 @@ struct ChatTile: View {
         .padding(13)
         .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
         .pGlass(18, tint: st == .free || st == .queued ? nil : st.color.opacity(0.3))
+        .overlay { if store.unread(chat) { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.pBlue, lineWidth: 2) } }
         .contentShape(RoundedRectangle(cornerRadius: 18))
     }
 }
@@ -547,7 +556,7 @@ struct ChatRow: View {
                     if (chat.pin ?? 0) > 0 { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.pDim) }
                     Text(chat.title ?? "Без названия").font(.body.weight(.semibold)).foregroundStyle(Color.pText).lineLimit(1)
                     Spacer(minLength: 4)
-                    if store.unread(chat) { Circle().fill(Color.pBlue).frame(width: 7, height: 7) }
+                    if store.unread(chat) { NewMark() }
                     Text(ago(chat.last_at)).font(.caption.monospaced()).foregroundStyle(Color.pDim).lineLimit(1).fixedSize()
                 }
                 HStack(spacing: 8) {
@@ -561,6 +570,16 @@ struct ChatRow: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
         .contentShape(Rectangle())
+    }
+}
+
+/// Метка непрочитанного.
+struct NewMark: View {
+    var text = "НОВОЕ"
+    var body: some View {
+        Text(text).font(.caption2.weight(.heavy)).foregroundStyle(.white).lineLimit(1).fixedSize()
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(Color.pBlue, in: Capsule())
     }
 }
 

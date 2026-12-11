@@ -332,11 +332,21 @@ class Phone:
 
 # ---------- связь с ретранслятором ----------
 def waiting(items):
-    """Сколько чатов ждут человека (за последние 3 дня, чтобы старьё не висело цифрой вечно)."""
+    """Сколько чатов ждут человека или с непрочитанным ответом (за 3 дня, чтобы старьё не висело цифрой вечно)."""
     if items is None:
         return None
     since = time.time() - 3 * 86400
-    return sum(1 for c in items if c.get("state") == "waiting_user" and not c.get("archive") and (c.get("last_at") or 0) > since)
+
+    def need(c):
+        at = c.get("last_at") or 0
+        if c.get("archive") or at <= since:
+            return False
+        if c.get("state") == "waiting_user":
+            return True
+        return (c.get("state") not in ("working", "queued", "sending")
+                and c.get("last_who") == "claude" and (c.get("read_at") or 0) < at)
+
+    return sum(1 for c in items if need(c))
 
 
 class Link:

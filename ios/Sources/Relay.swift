@@ -225,12 +225,17 @@ final class RelayConn {
     }
 
     /// Ответа на ping нет — связь мёртвая (сменилась сеть, телефон спал): рвём, подключимся заново.
-    private func probe(_ ws: URLSessionWebSocketTask) async {
+    private func probe(_ ws: URLSessionWebSocketTask, wait: Double = 5) async {
         guard self.ws === ws else { return }
         let sent = Date()
         Task { try? await ws.send(.string("ping")) }
-        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
         if self.ws === ws, lastSeen < sent { drop() }
+    }
+
+    /// Вернулись в приложение: быстро проверить, жива ли старая связь.
+    func check() {
+        if let w = ws { Task { await probe(w, wait: 2.5) } }
     }
 
     private func readLoop(_ ws: URLSessionWebSocketTask) async {
@@ -290,6 +295,14 @@ final class RelayConn {
     // MARK: запросы
 
     func request(method: String, path: String, body: Data?, ctype: String?, headers: [String: String]) async throws -> (Int, Data) {
+        do {
+            try await ensure()
+        } catch {
+            // Подключиться не вышло — ничего ещё не отправлено, можно спокойно попробовать ещё раз.
+            if (error as? APIError)?.message == Self.unpaired { throw error }
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            try await ensure()
+        }
         do {
             return try await once(method: method, path: path, body: body, ctype: ctype, headers: headers)
         } catch {
