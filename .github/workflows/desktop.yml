@@ -6,11 +6,11 @@ on:
     inputs:
       version:
         description: "Version (x.y.z)"
-        default: "1.0.0"
+        default: "1.0.1"
 permissions:
   contents: read
 env:
-  PULT_VER: ${{ github.event.inputs.version || '1.0.0' }}
+  PULT_VER: ${{ github.event.inputs.version || '1.0.1' }}
 jobs:
   windows:
     runs-on: windows-latest
@@ -22,7 +22,7 @@ jobs:
       - name: PyInstaller
         working-directory: desktop/app
         run: |
-          (Get-Content version.py) -replace '"1.0.0"', "`"$env:PULT_VER`"" | Set-Content version.py
+          (Get-Content version.py) -replace '"\d+\.\d+\.\d+"', "`"$env:PULT_VER`"" | Set-Content version.py
           python -m PyInstaller --noconfirm --windowed --onedir --name Pult --icon ../pack/pult.ico --distpath ../dist --workpath ../build pult.py
       - name: Smoke test
         shell: bash
@@ -54,7 +54,7 @@ jobs:
       - name: PyInstaller
         working-directory: desktop/app
         run: |
-          sed -i '' "s/\"1.0.0\"/\"$PULT_VER\"/" version.py
+          sed -i '' -E "s/\"[0-9]+\.[0-9]+\.[0-9]+\"/\"$PULT_VER\"/" version.py
           python -m PyInstaller --noconfirm --windowed --onedir --name Pult --icon ../pack/pult_1024.png \
             --osx-bundle-identifier ua.pultclaude.desktop --distpath ../dist --workpath ../build pult.py
           P=../dist/Pult.app/Contents/Info.plist

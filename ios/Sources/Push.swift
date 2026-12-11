@@ -7,6 +7,7 @@ import UserNotifications
 final class PushHub {
     static let shared = PushHub()
     var token: String?
+    var tokenError: String?          // почему iOS не выдала токен — показываем в «Уведомлениях»
     var openChat: String?            // чат, который открыть по нажатию на уведомление
     var replyChat: String?           // ответ, набранный прямо в уведомлении: какой чат…
     var replyText: String?           // …и что отправить
@@ -43,10 +44,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func application(_ app: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
         let hex = token.map { String(format: "%02x", $0) }.joined()
-        Task { @MainActor in PushHub.shared.token = hex }
+        Task { @MainActor in PushHub.shared.token = hex; PushHub.shared.tokenError = nil }
     }
 
-    func application(_ app: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+    func application(_ app: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        let why = error.localizedDescription
+        Task { @MainActor in PushHub.shared.tokenError = why }
+    }
 
     func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {

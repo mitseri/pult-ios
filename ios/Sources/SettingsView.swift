@@ -3,6 +3,8 @@ import SwiftUI
 /// Настройки приложения в одном месте.
 struct SettingsView: View {
     @Environment(Store.self) private var store
+    @Environment(Subs.self) private var subs
+    @State private var restored: String?
     @AppStorage("theme") private var theme = "system"
     @AppStorage("layout") private var layout = "tiles"
     @AppStorage("listMode") private var mode = "projects"
@@ -51,6 +53,14 @@ struct SettingsView: View {
                 Link(destination: URL(string: "itms-apps://apps.apple.com/account/subscriptions")!) {
                     Label("Управлять подпиской", systemImage: "creditcard")
                 }
+                Button {
+                    Task {
+                        subs.error = nil
+                        await subs.restore()
+                        restored = subs.active ? "Подписка восстановлена." : "Активная подписка не найдена."
+                    }
+                } label: { Label("Восстановить покупки", systemImage: "arrow.clockwise") }
+                .disabled(subs.busy)
             }
             Section("О приложении") {
                 LabeledContent("Версия", value: version)
@@ -64,6 +74,9 @@ struct SettingsView: View {
         .scrollContentBackground(.hidden)
         .background { GlassBackdrop() }
         .navigationTitle("Настройки")
+        .alert(restored ?? "", isPresented: Binding(get: { restored != nil }, set: { if !$0 { restored = nil } })) {
+            Button("Ок", role: .cancel) {}
+        }
         .navigationBarTitleDisplayMode(.inline)
     }
 }

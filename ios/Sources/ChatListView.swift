@@ -10,6 +10,7 @@ struct ChatListView: View {
     @State private var showArchive = false
     @State private var editingChat: ChatItem?
     @State private var askUnpair = false
+    @State private var query = CommandLine.arguments.contains("-search") ? "чат" : ""
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var path: [String] = []
     static let pcPage = "#pc", rulesPage = "#rules", newPage = "#new", notifyPage = "#notify", invitePage = "#invite", linksPage = "#links", managePage = "#manage", settingsPage = "#settings", boardPage = "#board", ideasPage = "#ideas", filesPage = "#files", helperPage = "#helper"
@@ -25,14 +26,20 @@ struct ChatListView: View {
                         Text(e).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal, 16)
                     }
                     if store.demo && !CommandLine.arguments.contains("-demo") { DemoBanner() }
-                    Summary()
-                    modePicker
-                    content
+                    if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Summary()
+                        modePicker
+                        content
+                    } else {
+                        SearchResults(query: query.trimmingCharacters(in: .whitespaces))
+                    }
                 }
                 .padding(.bottom, 20)
             }
             .background { GlassBackdrop() }
             .refreshable { await store.loadChats() }
+            .searchable(text: $query, prompt: "Поиск по чатам")
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle("Чаты")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { id in
@@ -71,7 +78,7 @@ struct ChatListView: View {
             }
             .sheet(item: $editingChat) { c in ChatEditor(chat: c, projects: projectNames(store.chats)) }
             .confirmationDialog("Отвязать этот телефон?", isPresented: $askUnpair, titleVisibility: .visible) {
-                Button("Отвязать", role: .destructive) { store.logout() }
+                Button("Отвязать", role: .destructive) { Task { await store.unpair() } }
             } message: { Text("Чтобы вернуться, нужно будет снова отсканировать QR на компьютере.") }
         }
         .onChange(of: PushHub.shared.openChat) { _, id in
@@ -95,6 +102,7 @@ struct ChatListView: View {
             if store.demo, a.contains("-files") { path = [Self.filesPage] }
             if store.demo, a.contains("-rules") { path = [Self.rulesPage] }
             if store.demo, a.contains("-notify") { path = [Self.notifyPage] }
+            if store.demo, a.contains("-settings") { path = [Self.settingsPage] }
             if store.demo, a.contains("-invite") { path = [Self.invitePage] }
         }
     }

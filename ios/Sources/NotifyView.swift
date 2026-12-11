@@ -45,6 +45,15 @@ struct NotifyView: View {
                     .padding(.vertical, 4)
                 }
             }
+            if let why = PushHub.shared.tokenError {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Телефон не смог подписаться на уведомления", systemImage: "exclamationmark.triangle").font(.headline).foregroundStyle(Color.pCoral)
+                        Text(why).font(.footnote).foregroundStyle(Color.pFog)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
             Section {
                 row("checkmark.circle", .pMint, "Задача готова", "Claude закончил и ждёт тебя", $done)
                 row("hand.raised", .pAmber, "Нужен твой выбор", "Вопрос с вариантами или страница выбора", $choice)

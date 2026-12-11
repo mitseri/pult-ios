@@ -39,17 +39,20 @@ _disks = {"at": 0.0, "items": []}
 
 
 def _physical():
-    """Здоровье самих дисков. Опрос Windows медленный, поэтому раз в полчаса."""
-    if not WIN or time.time() - _disks["at"] < 1800:
-        return _disks["items"]
+    """Здоровье самих дисков. Опрос Windows медленный (секунды), поэтому раз в полчаса и в фоне: отдаём, что уже знаем."""
+    if WIN and time.time() - _disks["at"] >= 1800:
+        _disks["at"] = time.time()
+        threading.Thread(target=_ask_disks, daemon=True).start()
+    return _disks["items"]
+
+
+def _ask_disks():
     try:
         out = _ps("Get-PhysicalDisk | Select FriendlyName,HealthStatus | ConvertTo-Json -Compress").stdout.decode("utf-8", "replace").strip()
         j = json.loads(out) if out else []
         _disks["items"] = [{"name": d.get("FriendlyName") or "диск", "ok": d.get("HealthStatus") == "Healthy"} for d in (j if isinstance(j, list) else [j])]
     except (OSError, ValueError, subprocess.SubprocessError):
         _disks["items"] = []
-    _disks["at"] = time.time()
-    return _disks["items"]
 
 
 def _gpu():

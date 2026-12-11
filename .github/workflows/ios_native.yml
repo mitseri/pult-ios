@@ -59,6 +59,8 @@ jobs:
           shot 27_notify -demo -tiles -dark -notify
           shot 32_board -demo -tiles -dark -board
           shot 33_ideas -demo -tiles -dark -ideas
+          shot 37_search -demo -tiles -dark -search
+          shot 38_settings -demo -tiles -dark -settings
           shot 34_files -demo -tiles -dark -files
           shot 35_system -demo -tiles -dark -pc -pcsys
           shot 36_system_light -demo -tiles -pc -pcsys
@@ -104,6 +106,8 @@ jobs:
             CURRENT_PROJECT_VERSION=$((100 + ${{ github.run_number }})) \
             archive 2>&1 | tail -n 60
           test -d $RUNNER_TEMP/App.xcarchive
+          # Без подписи архив теряет entitlements (push). Подписываем временно — экспорт переподпишет и сохранит их.
+          codesign -f -s - --entitlements Config/Pult.entitlements $RUNNER_TEMP/App.xcarchive/Products/Applications/App.app
       - name: Export + upload to TestFlight
         if: ${{ inputs.upload == 'true' }}
         run: |
@@ -117,8 +121,17 @@ jobs:
             <key>signingStyle</key><string>automatic</string>
           </dict></plist>
           PL
-          xcodebuild -exportArchive -archivePath $RUNNER_TEMP/App.xcarchive \
-            -exportOptionsPlist $RUNNER_TEMP/export.plist -allowProvisioningUpdates \
-            -authenticationKeyPath ~/private_keys/AuthKey_${{ secrets.ASC_KEY_ID }}.p8 \
-            -authenticationKeyID ${{ secrets.ASC_KEY_ID }} \
-            -authenticationKeyIssuerID ${{ secrets.ASC_ISSUER_ID }}
+          export_it() {
+            xcodebuild -exportArchive -archivePath $RUNNER_TEMP/App.xcarchive \
+              -exportOptionsPlist "$1" -exportPath "$2" -allowProvisioningUpdates \
+              -authenticationKeyPath ~/private_keys/AuthKey_${{ secrets.ASC_KEY_ID }}.p8 \
+              -authenticationKeyID ${{ secrets.ASC_KEY_ID }} \
+              -authenticationKeyIssuerID ${{ secrets.ASC_ISSUER_ID }}
+          }
+          # Сначала экспорт в файл: проверяем, что разрешение на push на месте, и только потом отправляем.
+          sed 's|<string>upload</string>|<string>export</string>|' $RUNNER_TEMP/export.plist > $RUNNER_TEMP/check.plist
+          export_it $RUNNER_TEMP/check.plist $RUNNER_TEMP/check
+          unzip -q $RUNNER_TEMP/check/*.ipa -d $RUNNER_TEMP/ipa
+          codesign -d --entitlements - --xml $RUNNER_TEMP/ipa/Payload/App.app | grep -q aps-environment || { echo "error: нет разрешения на push"; exit 1; }
+          echo "push entitlement OK"
+          export_it $RUNNER_TEMP/export.plist $RUNNER_TEMP/up

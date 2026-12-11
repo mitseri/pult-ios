@@ -47,8 +47,8 @@ struct PultApp: App {
                 if store.demo && !introSeen && !CommandLine.arguments.contains("-demo") {
                     IntroView { introSeen = true }
                 } else if store.paired {
-                    // подписка обязательна; пока товар не заведён в App Store — пускаем
-                    if !CommandLine.arguments.contains("-paywall") && (store.demo || subs.active || (subs.checked && subs.product == nil)) {
+                    // подписка обязательна; в тестовой сборке пускаем, пока App Store не отдаёт товар
+                    if !CommandLine.arguments.contains("-paywall") && (store.demo || subs.active || (Subs.testBuild && subs.checked && subs.product == nil)) {
                         ChatListView()
                             .alert("Подключи компьютер", isPresented: $store.askPC) {
                                 Button("Подключить") { store.logout() }
@@ -80,7 +80,7 @@ struct PultApp: App {
             .onAppear { KeyboardDismisser.shared.install() }
             .onChange(of: PushHub.shared.token) { _, t in if let t { Task { await store.sendPushToken(t) } } }
             .onChange(of: phase) { _, p in
-                if p == .active { store.start(); Task { await store.loadChats() } } else if p == .background { store.stopStream() }
+                if p == .active { store.start(); Task { await store.loadChats() }; Task { await subs.refresh() } } else if p == .background { store.stopStream() }
             }
         }
     }
@@ -96,6 +96,7 @@ struct PairView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var qrPhoto: PhotosPickerItem?
+    @State private var link: String?          // ссылка подключения извне — сначала спрашиваем
 
     var body: some View {
         @Bindable var store = store
@@ -193,7 +194,16 @@ struct PairView: View {
                     .font(.callout).padding(10).background(.ultraThinMaterial, in: Capsule()).padding(.top, 24)
             }
         }
-        .onOpenURL { url in Task { await pair(url.absoluteString) } }
+        .onOpenURL { url in
+            if RelayPair.parse(url.absoluteString) != nil { link = url.absoluteString } else { error = "Эта ссылка не подходит для подключения." }
+        }
+        .alert("Подключить компьютер «\(link.flatMap { RelayPair.parse($0)?.0.n } ?? "ПК")»?",
+               isPresented: Binding(get: { link != nil }, set: { if !$0 { link = nil } })) {
+            Button("Подключить") { if let l = link { Task { await pair(l) } } }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Соглашайся, только если это твой компьютер и ты сам открыл эту ссылку.")
+        }
     }
 
     private func pair(_ text: String) async {

@@ -264,6 +264,13 @@ class Phone:
                 save(st)
                 log(f"[{self.sid}] push-токен {'сохранён' if b.get('on', True) else 'выключен'}")
             return await self.send({"id": rid, "s": 200 if ok else 400, "j": json.dumps({"ok": ok})})
+        if m == "POST" and p == "/link/unpair":          # телефон просит забыть его
+            st = load()
+            st["devices"] = [d for d in st["devices"] if d["pk"] != self.pk]
+            save(st)
+            self.authed = False
+            log(f"[{self.sid}] телефон отвязался сам")
+            return await self.send({"id": rid, "s": 200, "j": json.dumps({"ok": True})})
         if not allowed(m, p):
             return await self.send({"id": rid, "s": 403, "j": json.dumps({"error": "закрыто"})})
         body, ctype = None, None

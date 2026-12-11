@@ -82,6 +82,15 @@ final class Store {
         start()
     }
 
+    /// Отвязать по просьбе пользователя: сначала сказать компу забыть этот телефон.
+    func unpair() async {
+        if api.relay != nil, online {
+            struct R: Decodable { let ok: Bool }
+            let _: R? = try? await api.post("/link/unpair", [:])
+        }
+        logout()
+    }
+
     func logout() {
         Keychain.set(nil, for: "deviceKey")
         Keychain.set(nil, for: "relayPair")
@@ -164,6 +173,8 @@ final class Store {
     private func handle(_ ev: RunEvent) async {
         switch ev.type {
         case "hello":
+            // комп мог не получить токен раньше (был выключен, переустановлен) — отдаём при каждом подключении
+            if let t = PushHub.shared.token { sentToken = nil; Task { await sendPushToken(t) } }
             if ev.rev != rev { await loadChats() }
             // связь восстановилась (или вернулись в приложение) — открытый чат тоже перечитываем
             feedSid = nil

@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor @Observable
 final class Subs {
     static let productID = "ua.pultclaude.pro.monthly"
+    /// TestFlight и проверка Apple — чек «песочницы»; у обычных покупателей из App Store его нет.
+    static var testBuild: Bool { Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt" }
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     static let privacy = URL(string: "https://pult-site.laau-site.workers.dev/privacy.html")!
 
