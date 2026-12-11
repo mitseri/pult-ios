@@ -31,6 +31,7 @@ PHOTO_TTL = 24 * 3600
 CHUNK_MAX = 8 * 2**20
 KEEP_FREE = 2 * 2**30
 VYBOR = auth.ROOT / "vybor"
+OLD_VYBOR = Path.home() / ".claude" / "remote-control" / "vybor"   # страницы из прежнего пульта на этом ПК
 HELPER_FILE = DATA / "helper.json"
 _helper_lock = threading.Lock()
 VYBOR_ID = re.compile(r"^[\w\-]{1,60}$")
@@ -365,19 +366,34 @@ def _read_json(f):
         return None
 
 
+def _vybor_dir(vid):
+    """Где лежит страница: своя папка, иначе папка прежнего пульта (ответ пишем туда же — старый чат его ждёт там)."""
+    own = VYBOR / f"{vid}.json"
+    return OLD_VYBOR if not own.exists() and (OLD_VYBOR / own.name).exists() else VYBOR
+
+
 def _page(vid):
     if not VYBOR_ID.match(vid):
         raise ValueError("Неверное имя страницы выбора.")
-    page = _read_json(VYBOR / f"{vid}.json")
+    page = _read_json(_vybor_dir(vid) / f"{vid}.json")
     if not isinstance(page, dict) or not isinstance(page.get("questions"), list):
         raise ValueError("Страница выбора не найдена или записана с ошибкой.")
     return page
 
 
+def links_get(_=None):
+    """Ссылки, сохранённые в прежнем пульте: телефон забирает их себе один раз."""
+    out = []
+    for x in auth.load_meta().get("links") or []:
+        if isinstance(x, dict) and str(x.get("url", "")).startswith(("http://", "https://")):
+            out.append({"url": x["url"], "title": str(x.get("title") or ""), "folder": str(x.get("cat") or "")})
+    return {"items": out}
+
+
 def vybor_get(con, q):
     vid = str(q.get("id") or "")
     page = _page(vid)
-    ans = _read_json(VYBOR / f"{vid}.answer.json")
+    ans = _read_json(_vybor_dir(vid) / f"{vid}.answer.json")
     return {"id": vid, "page": page, "answer": ans if isinstance(ans, dict) else {}}
 
 
@@ -389,9 +405,10 @@ def vybor_save(con, d):
     body = json.dumps(a, ensure_ascii=False, indent=1)
     if len(body) > 200_000:
         raise ValueError("Слишком большой ответ.")
-    tmp = VYBOR / f"{vid}.answer.tmp"
+    folder = _vybor_dir(vid)
+    tmp = folder / f"{vid}.answer.tmp"
     tmp.write_text(body, encoding="utf-8")
-    os.replace(tmp, VYBOR / f"{vid}.answer.json")
+    os.replace(tmp, folder / f"{vid}.answer.json")
     return {"ok": True}
 
 

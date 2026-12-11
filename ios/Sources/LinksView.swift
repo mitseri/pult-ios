@@ -9,6 +9,9 @@ struct SavedLink: Codable, Identifiable, Hashable {
     var date: Double = Date().timeIntervalSince1970
 }
 
+struct PCLink: Decodable { var url: String; var title: String; var folder: String }
+struct PCLinks: Decodable { var items: [PCLink] }
+
 /// Хранилище ссылок на телефоне (UserDefaults), общее для страницы «Ссылки» и меню в чате.
 @MainActor
 @Observable
@@ -40,6 +43,16 @@ final class LinksStore {
     }
     func remove(_ l: SavedLink) { items.removeAll { $0.id == l.id }; persist() }
 
+    /// Ссылки с компьютера берём один раз: удалённая на телефоне не возвращается.
+    func importPC(_ list: [PCLink]) {
+        var seen = Set(UserDefaults.standard.stringArray(forKey: "importedLinks") ?? [])
+        for l in list.reversed() where !seen.contains(l.url) {
+            add(url: l.url, title: l.title, folder: l.folder)
+            seen.insert(l.url)
+        }
+        UserDefaults.standard.set(Array(seen), forKey: "importedLinks")
+    }
+
     /// Ссылки из текста сообщения.
     static func urls(in s: String) -> [String] {
         guard let det = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
@@ -52,6 +65,7 @@ final class LinksStore {
 
 /// Страница «Ссылки»: сайты, которые сделал или нашёл Claude. Добавить: «+», из буфера или удержанием ссылки в чате.
 struct LinksView: View {
+    @Environment(Store.self) private var store
     @Environment(\.openURL) private var openURL
     @State private var links = LinksStore.shared
     @State private var edit: SavedLink?
@@ -103,6 +117,7 @@ struct LinksView: View {
         .scrollContentBackground(.hidden)
         .background { GlassBackdrop(animated: false) }
         .navigationTitle("Ссылки")
+        .task { if let r: PCLinks = try? await store.api.get("/api/links") { links.importPC(r.items) } }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {

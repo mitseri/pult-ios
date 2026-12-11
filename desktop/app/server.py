@@ -137,7 +137,7 @@ GET = {"/api/chats": chats, "/api/feed": feed,
        "/api/projects": lambda q: actions.projects(con(), q), "/api/vybor": lambda q: actions.vybor_get(con(), q),
        "/api/screens": screen.screens, "/api/settings": notify.settings, "/api/devices": pair.devices,
        "/api/prefs": lambda q: actions.prefs_get(con(), q), "/api/rules": rules.list_rules, "/api/search": lambda q: actions.search(con(), q),
-       "/api/limits": extra.limits, "/api/board": board.get, "/api/ideas": ideas.get, "/api/later": work.later_get, "/api/ls": pcctl.ls,
+       "/api/limits": extra.limits, "/api/board": board.get, "/api/links": actions.links_get, "/api/ideas": ideas.get, "/api/later": work.later_get, "/api/ls": pcctl.ls,
        "/api/pc/info": system.info, "/api/pc/junk": system.junk, "/api/helper": lambda q: actions.helper_get(con(), q)}
 POST = {"/api/read": mark_read,
         "/api/send": lambda d: actions.send(con(), d), "/api/new": lambda d: actions.new_chat(con(), d),

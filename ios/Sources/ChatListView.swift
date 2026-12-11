@@ -7,6 +7,7 @@ struct ChatListView: View {
     @AppStorage("listMode") private var mode = "projects"   // projects / mine / all
     @AppStorage("favChats") private var favRaw = ""
     @State private var openGroups: Set<String> = []
+    @State private var showArchive = false
     @State private var editingChat: ChatItem?
     @State private var askUnpair = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -147,13 +148,27 @@ struct ChatListView: View {
         if mode == "projects" {
             groups
         } else {
-            let list = mode == "mine" ? store.chats.filter { favs.contains($0.id) && ($0.archive ?? 0) == 0 } : store.chats
-            if list.isEmpty {
+            let live = store.chats.filter { ($0.archive ?? 0) == 0 }
+            let list = mode == "mine" ? live.filter { favs.contains($0.id) } : live
+            if list.isEmpty && mode == "mine" {
                 Text("Здесь пока пусто. Зажми любой чат и выбери «В мои» — он появится в этой вкладке.")
                     .font(.footnote).foregroundStyle(Color.pDim).padding(.horizontal, 20).padding(.top, 8)
             } else {
                 chatList(list)
             }
+            if mode != "mine" { archive }
+        }
+    }
+
+    @ViewBuilder private var archive: some View {
+        let old = store.chats.filter { ($0.archive ?? 0) > 0 }
+        if !old.isEmpty {
+            Button { withAnimation(.snappy) { showArchive.toggle() } } label: {
+                Label("Архив (\(old.count))", systemImage: showArchive ? "chevron.down" : "archivebox")
+                    .font(.footnote.weight(.medium)).foregroundStyle(Color.pDim)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            if showArchive { chatList(old) }
         }
     }
 
