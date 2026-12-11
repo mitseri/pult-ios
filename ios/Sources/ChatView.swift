@@ -260,13 +260,19 @@ struct ChatView: View {
         if store.demo { feed = Demo.feed; return }
         do {
             let r: FeedReply = try await store.api.get("/api/feed?chat=\(chatID)&n=60")
-            // Свои сообщения, которые компьютер ещё не подтвердил, остаются в ленте.
+            // Свои сообщения никогда не пропадают: локальная копия уходит, только когда то же сообщение пришло с компьютера.
             let waiting = feed.filter { f in
-                f.k.hasPrefix("local.") && !r.items.contains { $0.who == "me" && $0.text == f.text }
+                guard f.k.hasPrefix("local.") else { return false }
+                let t = (f.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return !r.items.contains { it in
+                    guard it.who == "me", (it.at ?? 0) >= (f.at ?? 0) - 120 else { return false }
+                    let x = (it.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    return x == t || x.contains(t) || t.contains(x)
+                }
             }
             let shown = r.items + waiting
             if shown != feed { feed = shown }
-            if r.items != shown || waiting.isEmpty { DiskCache.save(r.items, "feed-" + chatID) }
+            DiskCache.save(shown, "feed-" + chatID)
             if let last = r.items.last(where: { $0.who != "tool" }), let at = last.at {
                 store.markRead(chatID, at: max(at, chat?.last_at ?? 0))
             }
