@@ -229,6 +229,11 @@ struct ChatListView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .pGlass(18)
+                // тап по свободному месту проекта сворачивает и разворачивает; кнопки и чаты внутри забирают свой тап сами
+                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .onTapGesture {
+                    withAnimation(.snappy) { if isOpen { openGroups.remove(name) } else { openGroups.insert(name) } }
+                }
                 .padding(.horizontal, 16)
             }
         }
