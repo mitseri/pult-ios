@@ -119,6 +119,7 @@ export class Room extends DurableObject {
     const aps = { alert: { title, body }, "thread-id": chat || "pult", category: chat ? cat : undefined };
     if (o.quiet) aps["interruption-level"] = "passive";      // тихие часы: в центр уведомлений без звука
     else aps.sound = "default";
+    if (Number.isInteger(o.badge) && o.badge >= 0) aps.badge = Math.min(o.badge, 99);   // цифра на значке
     const payload = JSON.stringify({ aps, chat });
     const jwt = await apnsJwt(env);
     const gone = [], err = [];

@@ -13,7 +13,7 @@ struct ChatListView: View {
     @State private var query = CommandLine.arguments.contains("-search") ? "чат" : ""
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var path: [String] = []
-    static let pcPage = "#pc", rulesPage = "#rules", newPage = "#new", notifyPage = "#notify", invitePage = "#invite", linksPage = "#links", managePage = "#manage", settingsPage = "#settings", boardPage = "#board", ideasPage = "#ideas", filesPage = "#files", helperPage = "#helper", helpPage = "#help"
+    static let pcPage = "#pc", rulesPage = "#rules", newPage = "#new", notifyPage = "#notify", invitePage = "#invite", linksPage = "#links", managePage = "#manage", settingsPage = "#settings", boardPage = "#board", ideasPage = "#ideas", filesPage = "#files", helperPage = "#helper", helpPage = "#help", controlPage = "#control"
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -56,6 +56,7 @@ struct ChatListView: View {
                 }
                 case Self.helperPage: HelperView { id in path = [id] }
                 case Self.helpPage: HelpView()
+                case Self.controlPage: ControlView { id in path = [id] }
                 case Self.invitePage: InviteView()
                 case Self.managePage: ManageView()
                 case Self.settingsPage: SettingsView(unpair: { askUnpair = true })
@@ -98,6 +99,7 @@ struct ChatListView: View {
             if store.demo, a.contains("-new") { path = [Self.newPage] }
             if store.demo, a.contains("-helper") { path = [Self.helperPage] }
             if store.demo, a.contains("-help") { path = [Self.helpPage] }
+            if store.demo, a.contains("-control") { path = [Self.controlPage] }
             if store.demo, a.contains("-pc") { path = [Self.pcPage] }
             if store.demo, a.contains("-board") { path = [Self.boardPage] }
             if store.demo, a.contains("-ideas") { path = [Self.ideasPage] }
@@ -120,6 +122,7 @@ struct ChatListView: View {
                 Text("Светлая").tag("light")
                 Text("Тёмная").tag("dark")
             }
+            Button { path.append(Self.controlPage) } label: { Label("Контроль", systemImage: "bell.badge") }
             Button { path.append(Self.helpPage) } label: { Label("Инструкция", systemImage: "book") }
             Button { path.append(Self.helperPage) } label: { Label("Помощник", systemImage: "questionmark.bubble") }
             Button { path.append(Self.settingsPage) } label: { Label("Настройки", systemImage: "gearshape") }

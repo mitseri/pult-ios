@@ -8,7 +8,7 @@ import UserNotifications
 final class Store {
     var address: String = UserDefaults.standard.string(forKey: "address") ?? ""
     var paired: Bool
-    var chats: [ChatItem] = []
+    var chats: [ChatItem] = [] { didSet { updateBadge() } }
     var run: [String: String] = [:]          // sid -> working / queued / waiting_user / error
     var online = false
     var feedSid: String?                     // чей чат изменился (nil — неизвестно, дочитать любой)
@@ -222,6 +222,13 @@ final class Store {
         }
     }
 
+    /// Цифра на значке приложения: сколько чатов ждут (за 3 дня — так же считает компьютер).
+    private func updateBadge() {
+        let since = Date().timeIntervalSince1970 - 3 * 86400
+        let n = demo ? 0 : chats.filter { $0.state == "waiting_user" && ($0.archive ?? 0) == 0 && ($0.last_at ?? 0) > since }.count
+        UNUserNotificationCenter.current().setBadgeCount(n, withCompletionHandler: nil)
+    }
+
     func unread(_ c: ChatItem) -> Bool {
         c.last_who == "claude" && (c.read_at ?? 0) < (c.last_at ?? 0)
     }
@@ -229,6 +236,11 @@ final class Store {
     func markRead(_ chat: String, at: Double) {
         if demo { return }
         Task { struct Ok: Decodable { var ok: Bool? }; let _: Ok? = try? await api.post("/api/read", ["chat": chat, "at": at]) }
-        if let i = chats.firstIndex(where: { $0.id == chat }) { chats[i].read_at = at }
+        if let i = chats.firstIndex(where: { $0.id == chat }) {
+            var c = chats[i]
+            c.read_at = at
+            if c.state == "waiting_user", at >= (c.last_at ?? 0) - 1 { c.state = "done" }
+            chats[i] = c
+        }
     }
 }

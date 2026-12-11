@@ -36,11 +36,11 @@ BIG_FILE = 60 * 1024 * 1024
 CHUNK = 600_000          # кусок base64 в одном кадре (предел кадра ретранслятора 1 МиБ)
 
 GET_OK = {"/api/chats", "/api/feed", "/api/projects", "/api/vybor", "/api/limits", "/api/search", "/api/prefs",
-          "/api/screens", "/api/screen", "/api/media", "/api/vybor/img", "/api/settings", "/api/ls", "/api/oldfile", "/api/rules", "/api/later", "/api/board", "/api/links", "/api/ideas", "/api/pc/info", "/api/pc/junk", "/api/helper"}
+          "/api/screens", "/api/screen", "/api/media", "/api/vybor/img", "/api/settings", "/api/ls", "/api/oldfile", "/api/rules", "/api/later", "/api/board", "/api/links", "/api/ideas", "/api/pc/info", "/api/pc/junk", "/api/helper", "/api/control"}
 POST_OK = {"/api/read", "/api/send", "/api/new", "/api/stop", "/api/edit", "/api/vybor", "/api/prefs",
            "/api/upload", "/api/voice", "/api/view", "/api/screen/ctrl", "/api/screen/mouse",
            "/api/screen/key", "/api/screen/text", "/api/fs", "/api/power",
-           "/api/rules/save", "/api/rules/pc", "/api/project/rename", "/api/project/new", "/api/rules/del", "/api/rules/chat", "/api/later", "/api/later/del", "/api/board", "/api/ideas", "/api/pc", "/api/helper"}
+           "/api/rules/save", "/api/rules/pc", "/api/project/rename", "/api/project/new", "/api/rules/del", "/api/rules/chat", "/api/later", "/api/later/del", "/api/board", "/api/ideas", "/api/pc", "/api/helper", "/api/control"}
 
 
 def log(*a):
@@ -328,6 +328,14 @@ class Phone:
 
 
 # ---------- связь с ретранслятором ----------
+def waiting(items):
+    """Сколько чатов ждут человека (за последние 3 дня, чтобы старьё не висело цифрой вечно)."""
+    if items is None:
+        return None
+    since = time.time() - 3 * 86400
+    return sum(1 for c in items if c.get("state") == "waiting_user" and not c.get("archive") and (c.get("last_at") or 0) > since)
+
+
 class Link:
     def __init__(self):
         st = load()
@@ -361,6 +369,9 @@ class Link:
                         ev = json.loads(line[6:])
                     except ValueError:
                         continue
+                    if ev.get("type") == "control":
+                        asyncio.run_coroutine_threadsafe(self.alert(ev), loop)
+                        continue
                     if ev.get("type") != "run" or not ev.get("sid"):
                         continue
                     sid, state = ev["sid"], ev.get("state") or "idle"
@@ -381,14 +392,9 @@ class Link:
         if not devs or not self.ws:
             return
         await asyncio.sleep(1.5)                    # пусть индекс дочитает последний ответ
-        chat = None
-        try:
-            r = await asyncio.to_thread(core_req, "GET", "/api/chats")
-            items = json.loads(await asyncio.to_thread(r.read)).get("items") or []
-            chat = next((c for c in items if c.get("last_sid") == sid), None)
-        except Exception:
-            pass
-        chat = chat or {}
+        items = await self.chat_list()
+        chat = next((c for c in items or [] if c.get("last_sid") == sid), None) or {}
+        badge = waiting(items)
         title = (chat.get("title") or "Чат")[:80]
         ask = {}
         try:
@@ -419,8 +425,36 @@ class Link:
             quiet = in_quiet(o)
             groups.setdefault((title if show else "Пульт", body, quiet), []).append(d["push"])
         for (ttl, body, quiet), toks in groups.items():
-            await self.ws.send(json.dumps({"t": "push", "tok": toks, "title": ttl, "body": body[:200],
-                                           "chat": chat.get("id", ""), "cat": cat, "quiet": quiet}, ensure_ascii=False))
+            await self.push(toks, ttl, body, chat.get("id", ""), cat, quiet, badge)
+
+    async def chat_list(self):
+        try:
+            r = await asyncio.to_thread(core_req, "GET", "/api/chats")
+            return json.loads(await asyncio.to_thread(r.read)).get("items") or []
+        except Exception:
+            return None
+
+    async def push(self, toks, title, body, chat, cat, quiet, badge):
+        o = {"t": "push", "tok": toks, "title": title, "body": body[:200], "chat": chat, "cat": cat, "quiet": quiet}
+        if badge is not None:                       # цифра на значке приложения
+            o["badge"] = badge
+        await self.ws.send(json.dumps(o, ensure_ascii=False))
+
+    async def alert(self, ev):
+        """Уведомление от «Контроля»: напоминание, зависший чат, лимит, компьютер, сводка."""
+        devs = [d for d in load()["devices"] if d.get("push")]
+        if not devs or not self.ws:
+            return
+        badge = waiting(await self.chat_list())
+        groups = {}
+        for d in devs:
+            o = d.get("opts") or {}
+            show = bool(o.get("preview", False))
+            title = str(ev.get("title") or "Контроль")
+            body = str(ev.get("text") or "") if show else "Открой «Контроль» в Пульте"
+            groups.setdefault((title, body, in_quiet(o)), []).append(d["push"])
+        for (title, body, quiet), toks in groups.items():
+            await self.push(toks, title, body, str(ev.get("chat") or ""), "CHAT", quiet, badge)
 
     def push_result(self, o):
         if o.get("gone"):

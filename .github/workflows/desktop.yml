@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 env:
-  PULT_VER: ${{ github.event.inputs.version || '1.0.1' }}
+  PULT_VER: ${{ github.event.inputs.version || '1.0.2' }}
 jobs:
   windows:
     runs-on: windows-latest
