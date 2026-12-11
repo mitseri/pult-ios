@@ -260,7 +260,13 @@ struct ChatView: View {
         if store.demo { feed = Demo.feed; return }
         do {
             let r: FeedReply = try await store.api.get("/api/feed?chat=\(chatID)&n=60")
-            if r.items != feed { feed = r.items; DiskCache.save(r.items, "feed-" + chatID) }
+            // Свои сообщения, которые компьютер ещё не подтвердил, остаются в ленте.
+            let waiting = feed.filter { f in
+                f.k.hasPrefix("local.") && !r.items.contains { $0.who == "me" && $0.text == f.text }
+            }
+            let shown = r.items + waiting
+            if shown != feed { feed = shown }
+            if r.items != shown || waiting.isEmpty { DiskCache.save(r.items, "feed-" + chatID) }
             if let last = r.items.last(where: { $0.who != "tool" }), let at = last.at {
                 store.markRead(chatID, at: max(at, chat?.last_at ?? 0))
             }
@@ -296,7 +302,7 @@ struct ChatView: View {
         let saved = (text, attached, skill)
         if choice == nil { text = ""; attached = []; skill = nil }
         error = nil
-        feed.append(FeedItem(k: "local.\(feed.count)", who: "me", at: Date().timeIntervalSince1970, text: body))
+        feed.append(FeedItem(k: "local.\(UUID().uuidString)", who: "me", at: Date().timeIntervalSince1970, text: body))
         let prev = sendTail
         let id = chatID
         let cid = UUID().uuidString
