@@ -77,6 +77,7 @@ struct PultApp: App {
                 withAnimation(.easeOut(duration: 0.45)) { splash = false }
             }
             .onAppear { let a = CommandLine.arguments; if a.contains("-demo") { theme = a.contains("-dark") ? "dark" : "light" } }
+            .onAppear { KeyboardDismisser.shared.install() }
             .onChange(of: PushHub.shared.token) { _, t in if let t { Task { await store.sendPushToken(t) } } }
             .onChange(of: phase) { _, p in
                 if p == .active { store.start(); Task { await store.loadChats() } } else if p == .background { store.stopStream() }

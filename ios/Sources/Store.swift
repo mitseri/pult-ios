@@ -148,7 +148,7 @@ final class Store {
                 }
                 self.online = false
                 try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
-                delay = min(delay * 2, 30)
+                delay = min(delay * 2, 8)
             }
         }
     }
@@ -157,6 +157,8 @@ final class Store {
         stream?.cancel()
         stream = nil
         online = false
+        // В фоне iOS молча убивает соединение — закрываем сами, при возврате сразу откроется новое.
+        api.relay?.drop()
     }
 
     private func handle(_ ev: RunEvent) async {

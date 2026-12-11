@@ -119,6 +119,14 @@ def start_link():
     import link
 
     def run():
+        # Две связи с одним ключом выбивают друг друга на ретрансляторе — держит только одна.
+        lock = socket.socket()
+        while True:
+            try:
+                lock.bind(("127.0.0.1", link.LOCK_PORT))
+                break
+            except OSError:
+                time.sleep(30)
         while True:
             try:
                 asyncio.run(link.Link().run())

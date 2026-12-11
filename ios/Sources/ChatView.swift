@@ -1,4 +1,3 @@
-import AVFoundation
 import PhotosUI
 import SwiftUI
 
@@ -13,6 +12,10 @@ struct ChatView: View {
     @State private var sending = false
     @State private var error: String?
     @State private var recorder = VoiceRecorder()
+    @State private var voiceDraft: VoiceNote?
+    @State private var transcribing = false
+    @State private var cancelling = false
+    @GestureState private var holding = false
     @State private var vybor: VyborRef?
     @State private var skill: Skill?
     @State private var showSkills = false
@@ -51,6 +54,7 @@ struct ChatView: View {
         .onChange(of: PushHub.shared.replyText) { _, _ in
             if let t = PushHub.shared.takeReply(for: chatID) { Task { await send(t) } }
         }
+        .onDisappear { _ = recorder.stop(keep: false); VoicePlayer.shared.stop() }
         .onChange(of: photos) { _, items in Task { await attach(items) } }
     }
 
@@ -64,6 +68,10 @@ struct ChatView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: feed.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+                // Клавиатура открылась или поле выросло — конец чата и строка ввода остаются на виду.
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                    withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
+                }
             }
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal).padding(.top, 6)
@@ -142,7 +150,7 @@ struct ChatView: View {
     private var inputBar: some View {
         VStack(spacing: 6) {
             if !drafts.isEmpty { draftBar }
-            if text.isEmpty && attached.isEmpty && !recorder.on { quickBar }
+            if text.isEmpty && attached.isEmpty && !recorder.on && voiceDraft == nil { quickBar }
             if laterCount > 0 {
                 HStack {
                     Button { laterBody = ""; showLater = true } label: {
@@ -170,44 +178,48 @@ struct ChatView: View {
                 }
                 .font(.footnote).foregroundStyle(Color.pFog).padding(.horizontal, 14)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                Button { showSkills = true } label: {
-                    Image(systemName: "slash.circle").font(.title3).foregroundStyle(skill == nil ? Color.pFog : Color.pBlue).frame(width: 30, height: 38)
-                }
-                .accessibilityLabel("Режимы")
-                PhotosPicker(selection: $photos, maxSelectionCount: 5, matching: .images) {
-                    Image(systemName: "photo").font(.title3).foregroundStyle(Color.pFog).frame(width: 34, height: 38)
-                }
-                TextField(recorder.on ? "Говори…" : "Сообщение", text: $text, axis: .vertical)
-                    .lineLimit(1...6)
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .foregroundStyle(Color.pText)
-                    .pGlass(20)
-                if text.isEmpty && attached.isEmpty && skill == nil {
-                    Button { Task { await voice() } } label: {
-                        Image(systemName: recorder.on ? "checkmark.circle.fill" : "mic.circle.fill").font(.title)
-                            .foregroundStyle(recorder.on ? Color.pMint : Color.pText)
-                    }
-                    .accessibilityLabel(recorder.on ? "Закончить запись" : "Голосовое")
-                    if status == .working && !recorder.on {
-                        Button { Task { await stop() } } label: {
-                            Image(systemName: "stop.circle.fill").font(.title).foregroundStyle(Color.pText)
+            if let d = voiceDraft {
+                voiceBar(d).padding(.horizontal, 10)
+            } else {
+                HStack(alignment: .bottom, spacing: 8) {
+                    if recorder.on {
+                        recordingStrip
+                    } else {
+                        Button { showSkills = true } label: {
+                            Image(systemName: "slash.circle").font(.title3).foregroundStyle(skill == nil ? Color.pFog : Color.pBlue).frame(width: 30, height: 38)
                         }
-                        .accessibilityLabel("Остановить ответ")
+                        .accessibilityLabel("Режимы")
+                        PhotosPicker(selection: $photos, maxSelectionCount: 5, matching: .images) {
+                            Image(systemName: "photo").font(.title3).foregroundStyle(Color.pFog).frame(width: 34, height: 38)
+                        }
+                        TextField("Сообщение", text: $text, axis: .vertical)
+                            .lineLimit(1...6)
+                            .padding(.horizontal, 12).padding(.vertical, 9)
+                            .foregroundStyle(Color.pText)
+                            .pGlass(20)
                     }
-                } else {
-                    Button { Task { await send(nil) } } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.title).foregroundStyle(Color.pText)
+                    if text.isEmpty && attached.isEmpty && skill == nil {
+                        micButton
+                        if status == .working && !recorder.on {
+                            Button { Task { await stop() } } label: {
+                                Image(systemName: "stop.circle.fill").font(.title).foregroundStyle(Color.pText)
+                            }
+                            .accessibilityLabel("Остановить ответ")
+                        }
+                    } else {
+                        Button { Task { await send(nil) } } label: {
+                            Image(systemName: "arrow.up.circle.fill").font(.title).foregroundStyle(Color.pText)
+                        }
+                        .disabled(sending || uploading > 0)
+                        .contextMenu {
+                            Button { laterBody = composed(nil); showLater = true } label: { Label("Отправить позже…", systemImage: "clock") }
+                        }
+                        .accessibilityLabel("Отправить")
+                        .accessibilityHint("Удерживай, чтобы отправить позже")
                     }
-                    .disabled(sending || uploading > 0)
-                    .contextMenu {
-                        Button { laterBody = composed(nil); showLater = true } label: { Label("Отправить позже…", systemImage: "clock") }
-                    }
-                    .accessibilityLabel("Отправить")
-                    .accessibilityHint("Удерживай, чтобы отправить позже")
                 }
+                .padding(.horizontal, 10)
             }
-            .padding(.horizontal, 10)
         }
         .padding(.vertical, 8)
         .background(.bar)
@@ -268,10 +280,11 @@ struct ChatView: View {
         laterCount = r?.items.count ?? 0
     }
 
-    private func send(_ choice: String?) async {
+    @discardableResult
+    private func send(_ choice: String?) async -> Bool {
         let body = composed(choice)
-        guard !body.isEmpty else { return }
-        if store.demo { store.askPC = true; return }
+        guard !body.isEmpty else { return false }
+        if store.demo { store.askPC = true; return false }
         sending = true
         defer { sending = false }
         do {
@@ -280,8 +293,10 @@ struct ChatView: View {
             if choice == nil { text = ""; attached = []; skill = nil }
             error = nil
             feed.append(FeedItem(k: "local.\(feed.count)", who: "me", at: Date().timeIntervalSince1970, text: body))
+            return true
         } catch {
             self.error = error.localizedDescription
+            return false
         }
     }
 
@@ -311,22 +326,122 @@ struct ChatView: View {
         }
     }
 
-    private func voice() async {
-        if !recorder.on {
-            error = recorder.start()
+    // MARK: голосовое
+
+    /// Держишь — пишет, отпустил — готово, свайп влево — удалить.
+    private var micButton: some View {
+        Image(systemName: "mic.circle.fill").font(.title)
+            .foregroundStyle(recorder.on ? (cancelling ? Color.pFog : Color.pMint) : Color.pText)
+            .scaleEffect(recorder.on ? 1.5 : 1)
+            .animation(.snappy, value: recorder.on)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($holding) { _, state, _ in state = true }
+                    .onChanged { cancelling = $0.translation.width < -80 }
+            )
+            .onChange(of: holding) { _, down in
+                if down {
+                    cancelling = false
+                    error = recorder.start()
+                } else {
+                    finishVoice(keep: !cancelling)
+                }
+            }
+            .accessibilityLabel("Голосовое")
+            .accessibilityHint("Держи, пока говоришь")
+    }
+
+    private var recordingStrip: some View {
+        HStack(spacing: 10) {
+            Circle().fill(Color.red).frame(width: 9, height: 9)
+            Text(VoiceWave.clock(recorder.seconds)).font(.body.monospacedDigit()).foregroundStyle(Color.pText)
+            Spacer()
+            Text(cancelling ? "Отпусти — удалю" : "‹ влево — отмена")
+                .font(.footnote).foregroundStyle(Color.pFog)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .pGlass(20)
+        .padding(.trailing, 8)
+    }
+
+    /// Готовое голосовое: послушать, поправить расшифровку, отправить.
+    private func voiceBar(_ d: VoiceNote) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VoiceWave(note: d, color: .pText)
+            if transcribing {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Разбираю…").font(.footnote).foregroundStyle(Color.pFog)
+                }
+            } else {
+                TextField("Не разобрал — напиши текстом",
+                          text: Binding(get: { voiceDraft?.text ?? "" }, set: { voiceDraft?.text = $0 }),
+                          axis: .vertical)
+                    .lineLimit(1...5)
+                    .foregroundStyle(Color.pText)
+            }
+            HStack {
+                Button { dropVoice() } label: {
+                    Image(systemName: "trash").font(.title3).foregroundStyle(Color.pFog).frame(width: 38, height: 34)
+                }
+                .accessibilityLabel("Удалить голосовое")
+                Spacer()
+                Button { Task { await sendVoice() } } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.title).foregroundStyle(Color.pText)
+                }
+                .disabled(sending || transcribing || d.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel("Отправить голосовое")
+            }
+        }
+        .padding(12)
+        .pGlass(18)
+    }
+
+    private func finishVoice(keep: Bool) {
+        guard recorder.on else { return }
+        guard let note = recorder.stop(keep: keep) else {
+            if keep { error = "Держи кнопку, пока говоришь." }
             return
         }
-        guard let data = recorder.stop() else { return }
-        do {
-            struct R: Decodable { var text: String? }
-            let r: R = try await store.api.raw("/api/voice", data, ctype: "audio/mp4")
-            let said = (r.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            text = (text.isEmpty ? "" : text + " ") + said
-            // Пока Claude отвечает — надиктованная задача сразу уходит в очередь.
-            if status == .working && !said.isEmpty && attached.isEmpty && skill == nil { await send(nil) }
-        } catch {
-            self.error = error.localizedDescription
+        voiceDraft = note
+        Task { await transcribe(note) }
+    }
+
+    /// Сначала распознаёт сам телефон, не вышло — компьютер.
+    private func transcribe(_ note: VoiceNote) async {
+        transcribing = true
+        var said = await Transcriber.recognize(note.url)
+        if said == nil, !store.demo, let data = try? Data(contentsOf: note.url) {
+            do {
+                struct R: Decodable { var text: String? }
+                let r: R = try await store.api.raw("/api/voice", data, ctype: "audio/mp4")
+                said = r.text
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
+        // Пока разбирали, запись могли удалить и надиктовать новую.
+        guard voiceDraft?.id == note.id else { return }
+        voiceDraft?.text = (said ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        transcribing = false
+    }
+
+    private func dropVoice() {
+        VoicePlayer.shared.stop()
+        if let d = voiceDraft { VoiceStore.shared.delete(d) }
+        voiceDraft = nil
+        transcribing = false
+    }
+
+    private func sendVoice() async {
+        guard var note = voiceDraft else { return }
+        note.text = note.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !note.text.isEmpty else { return }
+        // Сохраняем до отправки, чтобы в ленте сразу было голосовое.
+        VoiceStore.shared.add(note)
+        if await send(note.text) { voiceDraft = nil }
     }
 }
 
@@ -343,6 +458,10 @@ struct MessageView: View {
             Text(items.suffix(2).joined(separator: " · ").isEmpty ? "действия" : items.suffix(2).joined(separator: " · "))
                 .font(.caption.monospaced()).foregroundStyle(Color.pDim).lineLimit(1)
                 .padding(.horizontal, 14)
+        } else if m.who == "me", let note = VoiceStore.shared.match(m.text ?? "") {
+            VoiceBubble(note: note)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 12)
         } else {
             let vy = VyborRef.parse(m.text ?? "")
             let parsed = Choices.parse(vy.text)
@@ -486,39 +605,6 @@ struct Choices {
         guard let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
               let opts = obj["options"] as? [String], !opts.isEmpty else { return (text, nil) }
         return (clean.trimmingCharacters(in: .whitespacesAndNewlines), Choices(q: obj["q"] as? String ?? "", options: opts))
-    }
-}
-
-// MARK: - Голос
-
-@Observable
-final class VoiceRecorder {
-    var on = false
-    private var rec: AVAudioRecorder?
-    private let url = FileManager.default.temporaryDirectory.appendingPathComponent("voice.m4a")
-
-    func start() -> String? {
-        let s = AVAudioSession.sharedInstance()
-        do {
-            try s.setCategory(.record, mode: .default)
-            try s.setActive(true)
-            rec = try AVAudioRecorder(url: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000,
-                                                           AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 16000])
-            // 16 кбит/с: 4 минуты ≈ 480 КБ, с запасом влезает в один кадр моста (1 МиБ после base64).
-            guard rec?.record(forDuration: 240) == true else { return "Нет доступа к микрофону." }
-            on = true
-            return nil
-        } catch {
-            return "Микрофон: " + error.localizedDescription
-        }
-    }
-
-    func stop() -> Data? {
-        rec?.stop()
-        on = false
-        try? AVAudioSession.sharedInstance().setActive(false)
-        defer { try? FileManager.default.removeItem(at: url) }
-        return try? Data(contentsOf: url)
     }
 }
 

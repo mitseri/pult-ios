@@ -128,6 +128,7 @@ final class RelayConn {
     private var sess: E2ESession?
     private var connecting: Task<Void, Error>?
     private var nextId = 1
+    private var lastSeen = Date()               // когда от ретранслятора последний раз что-то пришло
     private var waiters: [Int: CheckedContinuation<(Int, Data), Error>] = [:]
     private var parts: [Int: [Int: String]] = [:]
     private var streams: [Int: AsyncThrowingStream<String, Error>.Continuation] = [:]
@@ -156,7 +157,9 @@ final class RelayConn {
 
     private func recv(_ ws: URLSessionWebSocketTask) async throws -> String {
         while true {
-            switch try await ws.receive() {
+            let m = try await ws.receive()
+            lastSeen = Date()
+            switch m {
             case .string(let s): if s != "pong" { return s }
             case .data(let d): return String(decoding: d, as: UTF8.self)
             @unknown default: break
@@ -210,8 +213,13 @@ final class RelayConn {
 
     private func pingLoop(_ ws: URLSessionWebSocketTask) async {
         while self.ws === ws {
-            try? await Task.sleep(nanoseconds: 25_000_000_000)
-            if self.ws === ws { try? await ws.send(.string("ping")) }
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            guard self.ws === ws else { return }
+            let sent = Date()
+            Task { try? await ws.send(.string("ping")) }
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            // Ответа нет — связь мёртвая (сменилась сеть, телефон спал): рвём, подключимся заново.
+            if self.ws === ws, lastSeen < sent { drop() }
         }
     }
 
@@ -272,6 +280,18 @@ final class RelayConn {
     // MARK: запросы
 
     func request(method: String, path: String, body: Data?, ctype: String?, headers: [String: String]) async throws -> (Int, Data) {
+        do {
+            return try await once(method: method, path: path, body: body, ctype: ctype, headers: headers)
+        } catch {
+            // Чтение можно спокойно повторить: связь моргнула — человек этого не увидит.
+            // Отправку не повторяем, чтобы сообщение не ушло дважды.
+            guard method == "GET", sess == nil else { throw error }
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            return try await once(method: method, path: path, body: body, ctype: ctype, headers: headers)
+        }
+    }
+
+    private func once(method: String, path: String, body: Data?, ctype: String?, headers: [String: String]) async throws -> (Int, Data) {
         try await ensure()
         let id = nextId
         nextId += 1

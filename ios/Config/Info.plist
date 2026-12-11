@@ -17,6 +17,8 @@
 	<key>LSRequiresIPhoneOS</key><true/>
 	<key>NSCameraUsageDescription</key><string>Камера нужна, чтобы сканировать QR-код с экрана компьютера.</string>
 	<key>NSMicrophoneUsageDescription</key><string>Микрофон нужен для голосовых сообщений Claude.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Чтобы превратить голосовое в текст.</string>
 	<key>NSPhotoLibraryUsageDescription</key><string>Чтобы отправить фото в чат.</string>
 	<key>UILaunchScreen</key><dict><key>UIColorName</key><string>LaunchBg</string></dict>
 	<key>UISupportedInterfaceOrientations</key>
