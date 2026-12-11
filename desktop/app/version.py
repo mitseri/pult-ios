@@ -1,1 +1,1 @@
-VERSION = "1.0.1"  # CI подставляет PULT_VER
+VERSION = "1.0.2"  # CI подставляет PULT_VER

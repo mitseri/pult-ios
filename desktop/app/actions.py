@@ -22,8 +22,14 @@ import prefs
 import rules
 
 TEXT_MAX = 100_000
-from paths import DATA, PROJECTS as APPS
-INBOX = APPS / "С телефона"           # документы и видео, присланные с телефона
+from paths import DATA, projects as apps_dir
+
+
+def inbox():
+    """Документы и видео, присланные с телефона."""
+    return apps_dir() / "С телефона"
+
+
 # Фото из чата — только на время: скрытая временная папка вне рабочего стола и OneDrive, через сутки удаляются.
 PHOTOS = DATA / "inbox"
 PHOTO_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic"}
@@ -164,7 +170,7 @@ def projects(con, _=None):
     out = {home.lower(): (home, "Домашняя папка")}
     rows = con.execute("SELECT cwd, max(last_at) t FROM sessions WHERE cwd<>'' AND msgs>0 GROUP BY cwd ORDER BY t DESC LIMIT 200").fetchall()
     try:
-        apps = [e.path for e in os.scandir(APPS) if e.is_dir()]
+        apps = [e.path for e in os.scandir(apps_dir()) if e.is_dir()]
     except OSError:
         apps = []
     for cwd in [r["cwd"] for r in rows] + sorted(apps):
@@ -179,14 +185,15 @@ def projects(con, _=None):
 
 
 def make_project(name):
-    """Новый проект — новая папка в «Документы/Claude». Имя без путей и служебных знаков; есть такая — берём её."""
+    """Новый проект — новая папка там, где лежат файлы пользователя. Имя без путей и служебных знаков; есть такая — берём её."""
     name = re.sub(r"\s+", " ", str(name or "")).strip(" .")
     if not name or len(name) > 60 or re.search(r'[<>:"/\\|?*\x00-\x1f]', name):
         raise ValueError("Название проекта: до 60 знаков, без / \\ : * ? \" < > |")
     if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", name):
         raise ValueError("Windows не даёт так назвать папку, выбери другое имя.")
-    APPS.mkdir(parents=True, exist_ok=True)
-    folder = APPS / name
+    root = apps_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    folder = root / name
     try:
         folder.mkdir(exist_ok=True)
     except OSError:
@@ -347,7 +354,7 @@ def upload(stream, n, uid, offset, last, name):
     if not last:
         return {"ok": True}
     clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(urllib.parse.unquote(name).replace("\\", "/")).name)[:150] or "file"
-    folder = PHOTOS if Path(clean).suffix.lower() in PHOTO_EXT else INBOX
+    folder = PHOTOS if Path(clean).suffix.lower() in PHOTO_EXT else inbox()
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"{dt.datetime.now():%Y-%m-%d_%H-%M-%S}_{clean}"
     for i in range(2, 100):
