@@ -456,7 +456,7 @@ struct ChatAccessView: View {
           }
             .background { GlassBackdrop(animated: false) }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Доступ к компьютеру")
+            .navigationTitle(chatID.isEmpty ? "Доступ новых чатов" : "Доступ к компьютеру")
             .navigationBarTitleDisplayMode(.inline)
             .task { await load() }
     }

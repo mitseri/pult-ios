@@ -33,6 +33,8 @@ SERVICE_FIRST = ("Ответь одним словом", "Вызови инст�
 SCAN_EVERY = 1.0
 SESSIONS = Path.home() / ".claude" / "sessions"       # здесь Claude Code сам пишет состояние каждого процесса
 STOP_REASONS = ("end_turn", "stop_sequence", "max_tokens", "refusal")
+TRASH_FILE = auth.ROOT / "trash.json"
+_hide_lock = threading.Lock()
 LIST_SQL = ("SELECT id, last_sid, title, project, folder, pin, archive, sessions, msgs, last_at, last_text, last_who, read_at, ctx, state, note, ask "
             "FROM chats WHERE trash=0 AND service=0 AND msgs>0")
 
@@ -390,6 +392,7 @@ def rebuild_chats(con, meta, procs=None):
     mc = meta.get("chats") or {}
     oc = own.get("chats") or {}
     over = own.get("over") or {}            # имя, проект, закреп, архив, заданные в новом ядре
+    hidden = hidden_ids()
     moved = {**(meta.get("moved") or {}), **(own.get("moved") or {})}
     run = dict(_run)
     nxt = {old: v.get("to") for old, v in moved.items() if isinstance(v, dict) and v.get("to")}
@@ -467,7 +470,7 @@ def rebuild_chats(con, meta, procs=None):
         state, note = chat_state(sess[have[-1]], procs.get(have[-1]), archive, last_at > read_at + 1 and sess[newest]["last_who"] == "claude", run.get(ch[-1]))
         con.execute("INSERT INTO chats(state, note, service, id, title, project, folder, pin, archive, trash, desk, last_sid, sessions, msgs, last_at, last_text, last_who, read_at, ctx, ask) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (state, note, int(service), root, title[:90], project[:60], str(tail.get("folder") or ""), int(pin), int(archive),
-                     int(bool(tail.get("trash"))), int(desk), have[-1], len(have),
+                     int(bool(tail.get("trash")) or root in hidden), int(desk), have[-1], len(have),
                      sum(sess[x]["msgs"] for x in have), sess[newest]["last_at"], sess[newest]["last_text"], sess[newest]["last_who"],
                      read_at, sess[have[-1]]["ctx"], "" if archive else last_ask(con, have[-1])))
 
@@ -478,6 +481,22 @@ def _read_json(f):
         return j if isinstance(j, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def hidden_ids():
+    """Чаты удалённых проектов."""
+    try:
+        j = json.loads(TRASH_FILE.read_text(encoding="utf-8"))
+        return set(j) if isinstance(j, list) else set()
+    except (OSError, ValueError):
+        return set()
+
+
+def hide(ids):
+    with _hide_lock:
+        tmp = TRASH_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(sorted(hidden_ids() | set(ids))), encoding="utf-8")
+        tmp.replace(TRASH_FILE)
 
 
 def load_own():
@@ -549,7 +568,7 @@ def run():
                 con.execute("DELETE FROM sessions WHERE sid=?", (sid,))
             if seen_run != _run_ver:
                 seen_run, changed = _run_ver, True
-            mark = (_mtime(auth.META_FILE), _mtime(READ_FILE), _mtime(OWN_FILE), _mtime(auth.EXTERN_OWN))
+            mark = (_mtime(auth.META_FILE), _mtime(READ_FILE), _mtime(OWN_FILE), _mtime(auth.EXTERN_OWN), _mtime(TRASH_FILE))
             if mark != seen_meta:
                 m = auth.load_meta()
                 if m is not None:

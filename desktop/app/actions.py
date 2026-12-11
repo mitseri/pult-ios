@@ -118,6 +118,24 @@ def project_new(con, d):
     return {"cwd": make_project(d.get("name")), "ok": True}
 
 
+def project_state(con, d):
+    """Проект целиком: в архив, вернуть из архива или удалить вместе с чатами.
+    «Удалить» прячет чаты из пульта (их id в trash.json), журналы Claude на диске остаются."""
+    name, act = str(d.get("name") or ""), d.get("a")
+    if not name.strip() or act not in ("archive", "restore", "delete"):
+        raise ValueError("плохой запрос")
+    ids = [r["id"] for r in con.execute("SELECT id FROM chats WHERE project=? AND trash=0", (name,))]
+    if act == "delete":
+        indexer.hide(ids)
+    else:
+        for cid in ids:
+            res = bridge.call("edit", chat=cid, fields={"archive": act == "archive"})
+            if res.get("error"):
+                raise ValueError(res["error"])
+    indexer.nudge()
+    return {"ok": True, "n": len(ids)}
+
+
 def roll(con, d):
     r = chat_row(con, str(d.get("chat") or ""))
     if not r:
@@ -194,6 +212,32 @@ def make_project(name):
     return str(folder)
 
 
+def folder_for(con, project, text):
+    """Папка для нового чата, когда её не выбирали: где уже работали чаты проекта, а без проекта — по названию в тексте."""
+    items = projects(con)["items"]
+    if project:
+        used = [(t or 0, i["cwd"]) for i in items for p, t in i["projects"] if p == project]
+        if used:
+            return max(used)[1]
+        same = next((i["cwd"] for i in items if i["name"].lower() == project.lower()), "")
+        if same:
+            return same
+        try:
+            return make_project(project)
+        except ValueError:
+            return str(Path.home())
+    low = " ".join((text or "").lower().replace("_", " ").split())
+    best = ("", "")
+    for i in items:
+        if i["cwd"] == str(Path.home()):
+            continue
+        for n in [i["name"], *(p for p, _ in i["projects"])]:
+            key = n.lower().replace("_", " ").strip()
+            if len(key) >= 4 and len(key) > len(best[0]) and re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", low):
+                best = (key, i["cwd"])
+    return best[1] or str(Path.home())
+
+
 def _text(d):
     text = str(d.get("text") or "").strip()
     if not text:
@@ -234,14 +278,19 @@ def new_chat(con, d):
         item = {"cwd": cwd, "name": Path(cwd).name}
         d = {**d, "project": ""}
     else:
+        auto = not cwd          # телефон не выбирал папку — определяем сами
+        if auto:
+            cwd = folder_for(con, str(d.get("project") or "")[:60], text)
         item = next((p for p in projects(con)["items"] if p["cwd"] == cwd), None)
+        if not item and auto:   # только что созданная пустая папка
+            item = {"cwd": cwd, "name": Path(cwd).name}
     if not item:
         raise ValueError("Выбери папку проекта из списка.")
     chat = str(d.get("chat") or "")             # id придумывает окно: повтор отправки не создаст второй чат
     if not indexer.CHAT_ID.fullmatch(chat) or chat_row(con, chat) or chat in indexer.journal_files():
         chat = str(uuid.uuid4())
     want = str(d.get("project") or "")[:60]
-    known = want and con.execute("SELECT 1 FROM chats WHERE project=? LIMIT 1", (want,)).fetchone()
+    known = want and (not d.get("cwd") or con.execute("SELECT 1 FROM chats WHERE project=? LIMIT 1", (want,)).fetchone())
     res = bridge.call("send", sid=chat, cwd=cwd, text=_marked(text, d), cid=cid, new=True, prefs=prefs.clean(d.get("prefs")),
                       project=want if known else indexer.project_of(cwd))
     if res.get("error"):

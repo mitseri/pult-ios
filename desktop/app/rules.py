@@ -169,7 +169,43 @@ def list_rules(_=None):
 CLAUDE_HOME = Path.home() / ".claude"
 
 
+def _project_files():
+    """CLAUDE.md в папках проектов, где работали чаты: id -> (название папки, файл)."""
+    out = {}
+    try:
+        import db
+        c = db.connect()
+        try:
+            dirs = [r[0] for r in c.execute("SELECT DISTINCT cwd FROM sessions WHERE cwd<>'' AND msgs>0")]
+        finally:
+            c.close()
+    except Exception:
+        return out
+    home = Path.home()
+
+    def add(d):
+        f = d / "CLAUDE.md"
+        if d == home or CLAUDE_HOME in (d, *d.parents) or not f.is_file():
+            return False
+        out.setdefault("P_" + re.sub(r"\W+", "_", d.name)[:37], (d.name, f))
+        return True
+
+    for cwd in dirs:
+        d = Path(cwd)
+        if add(d):                      # в общей папке проектов — и соседние, где чатов ещё не было
+            try:
+                for sub in d.iterdir():
+                    if sub.is_dir():
+                        add(sub)
+            except OSError:
+                pass
+    return out
+
+
 def _pc_file(pid):
+    if pid.startswith("P_"):
+        hit = _project_files().get(pid)
+        return hit[1] if hit else None
     if pid == "CLAUDE":
         return CLAUDE_HOME / "CLAUDE.md"
     if NAME.fullmatch(pid):
@@ -184,13 +220,16 @@ def pc_rules():
         files += [(f.stem, f) for f in sorted((CLAUDE_HOME / "rules").glob("*.md")) if NAME.fullmatch(f.stem)]
     except OSError:
         pass
+    mine = _project_files()
+    files += [(pid, f) for pid, (_, f) in sorted(mine.items())]
     for pid, f in files:
         try:
             text = f.read_text(encoding="utf-8")
         except OSError:
             continue
         first = next((ln.lstrip("# ").strip() for ln in text.splitlines() if ln.strip()), pid)
-        out.append({"id": pid, "title": "Общие правила (CLAUDE.md)" if pid == "CLAUDE" else first[:80] or pid, "file": f.name, "text": text[:PC_MAX], "ver": _ver(f), "ro": len(text) > PC_MAX})
+        title = "Общие правила (CLAUDE.md)" if pid == "CLAUDE" else f"Проект «{mine[pid][0]}»" if pid in mine else first[:80] or pid
+        out.append({"id": pid, "title": title, "file": f.name, "text": text[:PC_MAX], "ver": _ver(f), "ro": len(text) > PC_MAX})
     return out
 
 
@@ -221,8 +260,9 @@ def save_pc(d):
         raise ValueError("Файл на компьютере изменился. Закрой и открой правило заново.")
     hist = CLAUDE_HOME / "rules_history"
     hist.mkdir(exist_ok=True)
-    (hist / f"{f.stem}-{time.strftime('%Y%m%d-%H%M%S')}.md").write_text(old, encoding="utf-8")
-    for x in sorted(hist.glob(f"{f.stem}-*.md"))[:-20]:
+    stem = str(d["id"])      # у всех проектов файл называется CLAUDE.md — копии различаем по id
+    (hist / f"{stem}-{time.strftime('%Y%m%d-%H%M%S')}.md").write_text(old, encoding="utf-8")
+    for x in sorted(hist.glob(f"{stem}-2*.md"))[:-20]:
         x.unlink(missing_ok=True)
     tmp = f.with_suffix(".md.tmp")
     tmp.write_text(text, encoding="utf-8")

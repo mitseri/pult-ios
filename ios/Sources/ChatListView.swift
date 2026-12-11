@@ -186,6 +186,8 @@ struct ChatListView: View {
         }
     }
 
+    @State private var projectAsk: ProjectAsk?
+
     private var groups: some View {
         let d = Dictionary(grouping: store.chats.filter { ($0.archive ?? 0) == 0 }) { ($0.project ?? "").isEmpty ? "Без проекта" : $0.project! }
         var latest: [String: Double] = [:]
@@ -213,6 +215,7 @@ struct ChatListView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .contextMenu { if name != "Без проекта" { ProjectButtons(name: name, closed: false, ask: $projectAsk) } }
                         Button { path.append(name == "Без проекта" ? Self.newPage : Self.newPage + ":" + name) } label: {
                             Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(Color.pBlue)
                                 .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 8).contentShape(Rectangle())
@@ -243,6 +246,7 @@ struct ChatListView: View {
                 .padding(.horizontal, 16)
             }
         }
+        .modifier(ProjectDialogs(ask: $projectAsk))
     }
 
     @ViewBuilder private func chatList(_ list: [ChatItem]) -> some View {

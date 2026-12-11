@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage("theme") private var theme = "system"
     @AppStorage("layout") private var layout = "tiles"
     @AppStorage("listMode") private var mode = "projects"
+    @AppStorage("chatFont") private var chatFont = 15.0
     let unpair: () -> Void
 
     private var version: String {
@@ -18,6 +19,12 @@ struct SettingsView: View {
     var body: some View {
         List {
             Section("Вид") {
+                Picker("Шрифт в чате", selection: $chatFont) {
+                    Text("Мелкий").tag(13.0)
+                    Text("Обычный").tag(15.0)
+                    Text("Крупный").tag(17.0)
+                    Text("Очень крупный").tag(19.0)
+                }
                 Picker("Тема", selection: $theme) {
                     Text("Как в системе").tag("system")
                     Text("Светлая").tag("light")
@@ -34,6 +41,7 @@ struct SettingsView: View {
                 }
             }
             Section("Чаты") {
+                NavigationLink { ChatAccessView(chatID: "") } label: { Label("Доступ для новых чатов", systemImage: "lock.open") }
                 NavigationLink(value: ChatListView.managePage) { Label("Проекты и чаты", systemImage: "folder.badge.gearshape") }
                 NavigationLink(value: ChatListView.rulesPage) { Label("Правила", systemImage: "text.badge.checkmark") }
                 NavigationLink(value: ChatListView.linksPage) { Label("Ссылки", systemImage: "link") }

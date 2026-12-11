@@ -486,6 +486,8 @@ struct MessageView: View {
     let m: FeedItem
     let onPick: (String) -> Void
     let onVybor: (VyborRef) -> Void
+    @AppStorage("chatFont") private var chatFont = 15.0
+    private var textFont: Font { .system(size: UIFontMetrics.default.scaledValue(for: chatFont)) }
 
     var body: some View {
         if m.who == "tool" {
@@ -501,16 +503,24 @@ struct MessageView: View {
             let vy = VyborRef.parse(m.text ?? "")
             let parsed = Choices.parse(vy.text)
             VStack(alignment: m.who == "me" ? .trailing : .leading, spacing: 8) {
+                Text(m.who == "me" ? "Вы" : "Ответ")
+                    .font(.caption2.weight(.bold)).foregroundStyle(m.who == "me" ? Color.pDim : Color.pBlue)
+                    .padding(.horizontal, 6).padding(.bottom, -4)
                 ForEach(Array(CopyBlocks.split(parsed.text).enumerated()), id: \.offset) { _, seg in
                     if seg.code {
                         CopyCard(text: seg.text, plain: seg.plain)
                     } else {
                         Text(markdown(seg.text))
+                            .font(textFont)
                             .textSelection(.enabled)
                             .foregroundStyle(m.who == "me" ? Color.pMeText : Color.pText)
                             .padding(.horizontal, 14).padding(.vertical, 9)
                             .background { if m.who == "me" { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.pMe) } }
                             .modifier(BubbleGlass(on: m.who != "me"))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(m.who == "me" ? Color.pMeText.opacity(0.35) : Color.pBlue.opacity(0.55), lineWidth: 1.2)
+                            }
                             .contextMenu {
                                 ForEach(LinksStore.urls(in: seg.text), id: \.self) { u in
                                     Button { LinksStore.shared.add(url: u) } label: {
@@ -554,7 +564,9 @@ struct MessageView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: m.who == "me" ? .trailing : .leading)
-            .padding(.horizontal, 12)
+            .padding(.leading, m.who == "me" ? 56 : 12)       // свои — справа с отступом, ответы — во всю ширину слева
+            .padding(.trailing, m.who == "me" ? 12 : 24)
+            .padding(.top, m.who == "me" ? 8 : 0)
         }
     }
 
@@ -591,11 +603,12 @@ private struct CopyCard: View {
     let text: String
     let plain: Bool
     @State private var done = false
+    @AppStorage("chatFont") private var chatFont = 15.0
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
             Text(text)
-                .font(plain ? .body : .footnote.monospaced())
+                .font(plain ? .system(size: UIFontMetrics.default.scaledValue(for: chatFont)) : .footnote.monospaced())
                 .foregroundStyle(Color.pText)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)

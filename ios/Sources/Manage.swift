@@ -14,6 +14,13 @@ enum ManageAPI {
         let _: Ok = try await store.api.post("/api/project/rename", ["from": from, "to": to])
         await store.loadChats()
     }
+    /// action: archive, restore или delete (вместе с чатами)
+    @MainActor static func projectState(_ store: Store, name: String, action: String) async throws {
+        if store.demo { return }
+        let _: Ok = try await store.api.post("/api/project/state", ["name": name, "a": action])
+        try? await Task.sleep(for: .seconds(1.5))     // компьютеру нужно перестроить список
+        await store.loadChats()
+    }
     @MainActor static func newProject(_ store: Store, name: String) async throws {
         if store.demo { return }
         let _: Ok = try await store.api.post("/api/project/new", ["name": name])
@@ -21,6 +28,87 @@ enum ManageAPI {
 }
 
 let noProject = "Без проекта"
+
+struct ProjectAsk: Equatable {
+    enum Kind { case rename, archive, restore, delete }
+    var name: String
+    var kind: Kind
+}
+
+/// Пункты меню проекта. Само действие выполняет ProjectDialogs.
+struct ProjectButtons: View {
+    let name: String
+    let closed: Bool
+    @Binding var ask: ProjectAsk?
+
+    var body: some View {
+        Button { ask = ProjectAsk(name: name, kind: .rename) } label: { Label("Переименовать", systemImage: "pencil") }
+        Button { ask = ProjectAsk(name: name, kind: closed ? .restore : .archive) } label: {
+            Label(closed ? "Вернуть из архива" : "Закрыть, в архив", systemImage: closed ? "tray.and.arrow.up" : "archivebox")
+        }
+        Button(role: .destructive) { ask = ProjectAsk(name: name, kind: .delete) } label: { Label("Удалить с чатами", systemImage: "trash") }
+    }
+}
+
+struct ProjectDialogs: ViewModifier {
+    @Environment(Store.self) private var store
+    @AppStorage("extraProjects") private var extraRaw = ""
+    @Binding var ask: ProjectAsk?
+    @State private var name = ""
+    @State private var newName = ""
+    @State private var showRename = false
+    @State private var showDelete = false
+    @State private var showError = false
+    @State private var error = ""
+
+    private var extra: [String] { extraRaw.split(separator: "|").map(String.init) }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: ask) { _, a in
+                guard let a else { return }
+                ask = nil
+                name = a.name
+                switch a.kind {
+                case .rename: newName = a.name; showRename = true
+                case .delete: showDelete = true
+                case .archive: run { try await ManageAPI.projectState(store, name: a.name, action: "archive") }
+                case .restore: run { try await ManageAPI.projectState(store, name: a.name, action: "restore") }
+                }
+            }
+            .alert("Переименовать проект", isPresented: $showRename) {
+                TextField("Название", text: $newName)
+                Button("Сохранить") {
+                    let old = name, n = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !n.isEmpty, n != old else { return }
+                    run {
+                        try await ManageAPI.renameProject(store, from: old, to: n)
+                        if extra.contains(old) { extraRaw = extra.map { $0 == old ? n : $0 }.joined(separator: "|") }
+                    }
+                }
+                Button("Отмена", role: .cancel) {}
+            }
+            .alert("Удалить проект «\(name)»?", isPresented: $showDelete) {
+                Button("Удалить с чатами", role: .destructive) {
+                    let old = name
+                    run {
+                        try await ManageAPI.projectState(store, name: old, action: "delete")
+                        extraRaw = extra.filter { $0 != old }.joined(separator: "|")
+                    }
+                }
+                Button("Отмена", role: .cancel) {}
+            } message: { Text("Проект и все его чаты исчезнут из пульта. Файлы на компьютере останутся.") }
+            .alert("Не получилось", isPresented: $showError) {
+                Button("Понятно", role: .cancel) {}
+            } message: { Text(error) }
+    }
+
+    private func run(_ work: @escaping @MainActor () async throws -> Void) {
+        Task { @MainActor in
+            do { try await work() } catch { self.error = error.localizedDescription; showError = true }
+        }
+    }
+}
 
 func projectNames(_ chats: [ChatItem], extra: [String] = []) -> [String] {
     var s = Set(extra)
@@ -32,10 +120,9 @@ struct ManageView: View {
     @Environment(Store.self) private var store
     @AppStorage("extraProjects") private var extraRaw = ""
     @State private var editing: ChatItem?
-    @State private var renaming: String?
+    @State private var projectAsk: ProjectAsk?
     @State private var newName = ""
     @State private var askNew = false
-    @State private var askRename = false
     @State private var error: String?
     @State private var showArchived = false
 
@@ -45,15 +132,17 @@ struct ManageView: View {
         let names = projectNames(store.chats, extra: extra)
         List {
             Section {
-                Text("Нажми на чат, чтобы изменить название, проект, закреп или архив. Название проекта можно поменять в его заголовке.")
+                Text("Нажми на чат, чтобы изменить название, проект, закреп или архив. Проект можно переименовать, закрыть в архив или удалить кнопкой «…» в его заголовке.")
                     .font(.footnote).foregroundStyle(Color.pFog)
                     .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
                 Toggle("Показывать архив", isOn: $showArchived).font(.subheadline)
             }
             if let error { Text(error).font(.footnote).foregroundStyle(Color.pCoral) }
             ForEach(names + [noProject], id: \.self) { name in
-                let items = store.chats.filter { (name == noProject ? ($0.project ?? "").isEmpty : $0.project == name) && (showArchived || ($0.archive ?? 0) == 0) }
-                if !items.isEmpty || (name != noProject && !showArchived) {
+                let all = store.chats.filter { name == noProject ? ($0.project ?? "").isEmpty : $0.project == name }
+                let closed = !all.isEmpty && all.allSatisfy { ($0.archive ?? 0) > 0 }
+                let items = all.filter { showArchived || ($0.archive ?? 0) == 0 }
+                if !items.isEmpty || (name != noProject && !showArchived && !closed) {
                     Section {
                         if items.isEmpty { Text("Пока пусто").font(.footnote).foregroundStyle(Color.pDim) }
                         ForEach(items) { c in
@@ -73,8 +162,10 @@ struct ManageView: View {
                             Spacer()
                             Text("\(items.count)").font(.caption.monospacedDigit())
                             if name != noProject {
-                                Button { renaming = name; newName = name; askRename = true } label: { Image(systemName: "pencil.circle") }
-                                    .accessibilityLabel("Переименовать проект")
+                                Menu { ProjectButtons(name: name, closed: closed, ask: $projectAsk) } label: {
+                                    Image(systemName: "ellipsis.circle").font(.body).frame(width: 32, height: 28)
+                                }
+                                .accessibilityLabel("Изменить проект \(name)")
                             }
                         }
                     }
@@ -95,11 +186,7 @@ struct ManageView: View {
             Button("Создать") { Task { await create() } }
             Button("Отмена", role: .cancel) {}
         } message: { Text("Создастся папка на компьютере. Потом перенеси в него чаты или начни новый.") }
-        .alert("Переименовать проект", isPresented: $askRename) {
-            TextField("Название", text: $newName)
-            Button("Сохранить") { Task { await rename() } }
-            Button("Отмена", role: .cancel) {}
-        }
+        .modifier(ProjectDialogs(ask: $projectAsk))
     }
 
     private func create() async {
@@ -108,16 +195,6 @@ struct ManageView: View {
         do {
             try await ManageAPI.newProject(store, name: n)
             if !extra.contains(n) { extraRaw = (extra + [n]).joined(separator: "|") }
-            error = nil
-        } catch { self.error = error.localizedDescription }
-    }
-
-    private func rename() async {
-        let n = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let old = renaming, !n.isEmpty, n != old else { return }
-        do {
-            try await ManageAPI.renameProject(store, from: old, to: n)
-            if extra.contains(old) { extraRaw = extra.map { $0 == old ? n : $0 }.joined(separator: "|") }
             error = nil
         } catch { self.error = error.localizedDescription }
     }

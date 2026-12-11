@@ -40,7 +40,10 @@ GET_OK = {"/api/chats", "/api/feed", "/api/projects", "/api/vybor", "/api/limits
 POST_OK = {"/api/read", "/api/send", "/api/new", "/api/stop", "/api/edit", "/api/vybor", "/api/prefs",
            "/api/upload", "/api/voice", "/api/view", "/api/screen/ctrl", "/api/screen/mouse",
            "/api/screen/key", "/api/screen/text", "/api/fs", "/api/power",
-           "/api/rules/save", "/api/rules/pc", "/api/project/rename", "/api/project/new", "/api/rules/del", "/api/rules/chat", "/api/later", "/api/later/del", "/api/board", "/api/ideas", "/api/pc", "/api/helper", "/api/control"}
+           "/api/rules/save", "/api/rules/pc", "/api/project/rename", "/api/project/new", "/api/project/state", "/api/rules/del", "/api/rules/chat", "/api/later", "/api/later/del", "/api/board", "/api/ideas", "/api/pc", "/api/helper", "/api/control"}
+
+
+DONE_QUIET = 45          # «Готово» шлём, только если чат столько секунд не начал работать снова
 
 
 def log(*a):
@@ -343,6 +346,7 @@ class Link:
         self.sk = e2e.load_priv(e2e.b64d(st["sk"]))
         self.ws = None
         self.phones = {}
+        self.turn = {}          # sid -> сколько раз чат начинал работать
 
     def device(self, pk):
         return next((d for d in load()["devices"] if d["pk"] == pk), None)
@@ -358,7 +362,7 @@ class Link:
     # ---------- push: чат закончил работу -> уведомление на телефоны ----------
     def watch_runs(self, loop):
         """Следит за событиями пульта; working -> idle/error/waiting_user = уведомление."""
-        prev, last = {}, {}
+        prev = {}
         while True:
             try:
                 r = core_req("GET", "/api/events?w=link-push", stream=True)
@@ -377,11 +381,10 @@ class Link:
                     sid, state = ev["sid"], ev.get("state") or "idle"
                     was = prev.get(sid)
                     prev[sid] = state
+                    if state in ("working", "queued"):          # чат снова работает — отложенное «Готово» не нужно
+                        self.turn[sid] = self.turn.get(sid, 0) + 1
                     if was not in ("working", "queued") or state not in ("idle", "error", "waiting_user"):
                         continue
-                    if time.time() - last.get(sid, 0) < 30:
-                        continue
-                    last[sid] = time.time()
                     asyncio.run_coroutine_threadsafe(self.notify(sid, state, ev.get("note") or ""), loop)
             except Exception as e:
                 log("события пульта:", type(e).__name__, e)
@@ -391,6 +394,7 @@ class Link:
         devs = [d for d in load()["devices"] if d.get("push")]
         if not devs or not self.ws:
             return
+        turn = self.turn.get(sid, 0)
         await asyncio.sleep(1.5)                    # пусть индекс дочитает последний ответ
         items = await self.chat_list()
         chat = next((c for c in items or [] if c.get("last_sid") == sid), None) or {}
@@ -414,6 +418,12 @@ class Link:
             plain = (q.get("q") or "Нужен твой выбор") + " — " + " / ".join(q.get("options", [])[:4])
         elif chat.get("last_who") == "claude" and chat.get("last_text"):
             plain = chat["last_text"].split("```")[0].strip()
+        if kind == "done":
+            if (chat.get("last_text") or "").strip().lower().strip(".!") in ("ок", "ok"):   # служебный ответ при переезде
+                return
+            await asyncio.sleep(DONE_QUIET)         # Claude часто сам продолжает после паузы: ждём, что ответ правда закончен
+            if self.turn.get(sid, 0) != turn:
+                return
         template = {"done": "Готово — ответ ждёт тебя", "error": "Ошибка", "choice": "Ждёт твоего решения"}[kind]
         groups = {}
         for d in devs:
