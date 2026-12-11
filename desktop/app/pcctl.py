@@ -103,7 +103,7 @@ def act(d):
     if a == "put":                          # файл, только что присланный с телефона, — в выбранную папку
         import actions
         src = Path(str(d.get("p") or "")).resolve()
-        if src.parent not in (actions.PHOTOS.resolve(), actions.inbox().resolve()) or not src.is_file():
+        if src.parent not in (actions.PHOTOS.resolve(), actions.INBOX.resolve()) or not src.is_file():
             raise ValueError("Файл не найден, загрузи заново.")
         dst = files.dl_path(d.get("to"), want_dir=True)
         name = Path(_name(d.get("name")))

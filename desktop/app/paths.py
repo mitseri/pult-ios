@@ -49,15 +49,4 @@ def claude_path():
     return Path(w) if w else Path.home() / ".local" / "bin" / exe
 
 
-FOLDER_FILE = DATA / "projects_folder.txt"            # папка, которую человек выбрал в окне программы
-
-
-def projects():
-    """Где лежат файлы пользователя: тут телефон видит и создаёт проекты. Не выбрана или пропала — Documents/Claude."""
-    try:
-        s = FOLDER_FILE.read_text(encoding="utf-8").strip()
-        if s and Path(s).is_absolute() and Path(s).is_dir():
-            return Path(s)
-    except OSError:
-        pass
-    return Path.home() / "Documents" / "Claude"
+PROJECTS = Path.home() / "Documents" / "Claude"     # сюда телефон создаёт новые проекты

@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from paths import projects
+from paths import PROJECTS
 
 
 
@@ -14,7 +14,7 @@ from paths import projects
 def dl_roots():
     h = Path.home()
     cands = [("Загрузки", h / "Downloads"), ("Рабочий стол", h / "Desktop"), ("Рабочий стол (OneDrive)", h / "OneDrive" / "Desktop"),
-             ("Документы", h / "Documents"), ("Видео", h / "Videos"), ("Картинки", h / "Pictures"), ("Проекты Claude", projects())]
+             ("Документы", h / "Documents"), ("Видео", h / "Videos"), ("Картинки", h / "Pictures"), ("Проекты Claude", PROJECTS)]
     seen, out = set(), []
     for name, p in cands:
         try:

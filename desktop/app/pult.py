@@ -17,7 +17,7 @@ if getattr(sys, "frozen", False) and len(sys.argv) > 1 and sys.argv[1] == "--run
     runner.main()
     sys.exit(0)
 
-from paths import DATA, FOLDER_FILE, MAC, PORT, WIN, projects  # noqa: E402
+from paths import DATA, MAC, PORT, WIN  # noqa: E402
 import steps  # noqa: E402
 
 if sys.stdout is None:                      # окно без консоли: печать — в файл
@@ -188,11 +188,6 @@ class Window:
         tk.Checkbutton(r, text="Запускать при входе в систему", variable=self.auto, command=self.toggle_auto,
                        font=self.f["t"], bg=BG, fg=FG, activebackground=BG, selectcolor=BG,
                        highlightthickness=0).pack(anchor="w", **pad)
-        tk.Label(r, text="Папка с вашими файлами", font=self.f["t"], bg=BG, fg=MUTED).pack(anchor="w", pady=(12, 4), **pad)
-        self.folder = tk.Label(r, text=str(projects()), font=self.f["s"], bg=BG, fg=FG, justify="left", wraplength=330)
-        self.folder.pack(anchor="w", **pad)
-        tk.Button(r, text="Выбрать папку", font=self.f["t"], command=self.pick_folder, relief="flat", bg="#f2f2f7",
-                  fg=FG, activebackground=LINE, padx=14, pady=4, borderwidth=0).pack(anchor="w", pady=(6, 0), **pad)
         tk.Label(r, text="Телефоны", font=self.f["t"], bg=BG, fg=MUTED).pack(anchor="w", pady=(12, 4), **pad)
         self.phones = tk.Frame(r, bg=BG)
         self.phones.pack(fill="x", **pad)
@@ -211,8 +206,6 @@ class Window:
                 self.auto.set(True)
             except OSError:
                 pass
-            if not hidden:
-                r.after(800, self.pick_folder)  # новому человеку сразу предлагаем указать свою папку
         if hidden:
             r.withdraw()
 
@@ -286,15 +279,6 @@ class Window:
         from PIL import ImageTk
         self._img = ImageTk.PhotoImage(img)
         self.qr.configure(image=self._img, text="")
-
-    def pick_folder(self):
-        from tkinter import filedialog
-        path = filedialog.askdirectory(parent=self.root, mustexist=True, initialdir=str(Path.home()),
-                                       title="Где лежат ваши файлы? Выберите папку с проектами")
-        if not path:
-            return                              # «Отмена» — остаётся прежняя папка
-        FOLDER_FILE.write_text(str(Path(path)), encoding="utf-8")
-        self.folder.configure(text=str(projects()))
 
     def toggle_auto(self):
         try:
