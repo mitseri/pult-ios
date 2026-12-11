@@ -66,6 +66,23 @@ enum RulesAPI {
     }
 }
 
+// MARK: - Готовые правила для тех, у кого своих ещё нет
+
+private struct Starter: Identifiable {
+    let title: String
+    let text: String
+    var id: String { title }
+
+    static let all: [Starter] = [
+        Starter(title: "Отвечай просто и коротко", text: "Отвечай на том языке, на котором я пишу. Коротко и простыми словами, без вступлений и повторов. Незнакомые термины объясняй."),
+        Starter(title: "Спрашивай перед важным", text: "Перед тем как удалить или перезаписать файлы, отправить что-то от моего имени или потратить деньги, спроси меня и дождись ответа."),
+        Starter(title: "Делай сам", text: "Если можешь сделать что-то сам, делай, а не объясняй мне, как это сделать. Не переспрашивай по мелочам."),
+        Starter(title: "Проверяй результат", text: "После работы проверь, что всё действительно работает. Если что-то не получилось или не проверено, так и напиши."),
+        Starter(title: "Не выдумывай", text: "Не выдумывай факты, цифры и ссылки. Если не знаешь или не уверен, так и скажи."),
+        Starter(title: "Сначала план", text: "Если задача большая, сначала в нескольких строках напиши, что собираешься сделать, и только потом делай.")
+    ]
+}
+
 // MARK: - Список правил
 
 struct RulesView: View {
@@ -76,6 +93,9 @@ struct RulesView: View {
     @State private var edit: Rule?
     @State private var error: String?
     @State private var loaded = false
+    @State private var listed = false      // список правда пришёл с компьютера
+    @State private var picked: Set<String> = []
+    @State private var adding = false
 
     var body: some View {
         List {
@@ -84,11 +104,8 @@ struct RulesView: View {
                     .font(.footnote).foregroundStyle(Color.pFog)
                     .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
             }
-            if loaded {
+            if !pc.isEmpty {
                 Section {
-                    if pc.isEmpty {
-                        Text("Файлы правил с компьютера не пришли. Обнови программу на ПК и потяни список вниз.").font(.footnote).foregroundStyle(Color.pAmber)
-                    }
                     ForEach(pc) { r in
                         Button { editPC = r } label: {
                             VStack(alignment: .leading, spacing: 3) {
@@ -99,15 +116,27 @@ struct RulesView: View {
                     }
                 } header: { Text("На компьютере") } footer: { Text("Общие правила Claude на ПК: CLAUDE.md и файлы из папки rules. Их можно читать и править.") }
             }
-            if loaded && rules.isEmpty {
+            if listed && rules.isEmpty {
                 Section {
-                    VStack(spacing: 10) {
-                        Image(systemName: "text.badge.checkmark").font(.largeTitle).foregroundStyle(Color.pDim)
-                        Text("Правил пока нет").font(.headline).foregroundStyle(Color.pText)
-                        Button("Создать правило") { edit = Rule.blank }.buttonStyle(.borderedProminent)
+                    ForEach(Starter.all) { s in
+                        let on = picked.contains(s.id)
+                        Button { if on { picked.remove(s.id) } else { picked.insert(s.id) } } label: {
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3)
+                                    .foregroundStyle(on ? Color.pBlue : Color.pDim)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(s.title).font(.body.weight(.semibold)).foregroundStyle(Color.pText)
+                                    Text(s.text).font(.footnote).foregroundStyle(Color.pFog)
+                                }
+                            }.padding(.vertical, 2)
+                        }
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
-                    .frame(maxWidth: .infinity).padding(.vertical, 24)
-                }
+                    Button(picked.isEmpty ? "Отметьте нужные" : "Добавить выбранные: \(picked.count)") { Task { await addPicked() } }
+                        .font(.body.weight(.semibold))
+                        .disabled(picked.isEmpty || adding)
+                    Button("Написать своё") { edit = Rule.blank }
+                } header: { Text("Создайте первые правила") } footer: { Text("Они будут действовать во всех чатах. Потом любое можно изменить или удалить.") }
             }
             ForEach(rules) { r in
                 Button { edit = r } label: { RuleRow(r: r) }
@@ -128,8 +157,21 @@ struct RulesView: View {
     }
 
     private func load() async {
-        do { let a = try await RulesAPI.listAll(store); rules = a.mine; pc = a.pc; error = nil } catch { self.error = error.localizedDescription }
+        do { let a = try await RulesAPI.listAll(store); rules = a.mine; pc = a.pc; error = nil; listed = true } catch { self.error = error.localizedDescription }
         loaded = true
+    }
+
+    private func addPicked() async {
+        adding = true; defer { adding = false }
+        var failed: String?
+        for s in Starter.all where picked.contains(s.id) {
+            do {
+                try await RulesAPI.save(store, Rule(id: "", title: s.title, text: s.text, all: true, projects: [], chats: []))
+                picked.remove(s.id)
+            } catch { failed = error.localizedDescription; break }
+        }
+        await load()
+        if let failed { error = failed }
     }
 
     private func remove(_ r: Rule) async {

@@ -63,6 +63,7 @@ struct SettingsView: View {
                 .disabled(subs.busy)
             }
             Section("О приложении") {
+                NavigationLink(value: ChatListView.helpPage) { Label("Инструкция", systemImage: "book") }
                 LabeledContent("Версия", value: version)
                 Link("Условия использования", destination: Subs.terms)
                 Link("Конфиденциальность", destination: Subs.privacy)
