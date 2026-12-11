@@ -6,7 +6,12 @@ struct ChatListView: View {
     @AppStorage("theme") private var theme = "system"
     @AppStorage("listMode") private var mode = "projects"   // projects / mine / all
     @AppStorage("favChats") private var favRaw = ""
-    @State private var openGroups: Set<String> = []
+    @AppStorage("openGroups") private var openRaw = ""      // раскрытые проекты помнятся между запусками
+    @AppStorage("lastChat") private var lastChat = ""        // открытый чат помнится между запусками
+    private var openGroups: Set<String> {
+        get { Set((try? JSONDecoder().decode([String].self, from: Data(openRaw.utf8))) ?? []) }
+        nonmutating set { openRaw = (try? JSONEncoder().encode(newValue.sorted())).flatMap { String(data: $0, encoding: .utf8) } ?? "" }
+    }
     @State private var showArchive = false
     @State private var editingChat: ChatItem?
     @State private var askUnpair = false
@@ -91,9 +96,14 @@ struct ChatListView: View {
             if let id { path = [id]; PushHub.shared.openChat = nil }
         }
         .onChange(of: PushHub.shared.newTask) { _, t in if t != nil { path = [Self.newPage] } }
+        .onChange(of: path) { _, p in
+            if store.demo { return }
+            lastChat = p.count == 1 && store.chats.contains(where: { $0.id == p[0] }) ? p[0] : ""
+        }
         .task {
             if PushHub.shared.newTask != nil { path = [Self.newPage] }
             if let id = PushHub.shared.openChat { path = [id]; PushHub.shared.openChat = nil }
+            else if path.isEmpty, !store.demo, !lastChat.isEmpty, store.chats.contains(where: { $0.id == lastChat }) { path = [lastChat] }
             store.start(); await store.loadChats()
             let a = CommandLine.arguments
             if store.demo { theme = a.contains("-dark") ? "dark" : "light" }
