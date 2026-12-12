@@ -33,10 +33,11 @@ SKIP = DATA / "access_skipped"            # на Mac разрешения экр
 
 
 # ---------- один экземпляр ----------
-def already_running():
+def already_running(show=True):
     try:
         with socket.create_connection(("127.0.0.1", SHOW_PORT), timeout=1) as s:
-            s.sendall(b"show")
+            if show:
+                s.sendall(b"show")
         return True
     except OSError:
         return False
@@ -81,8 +82,30 @@ def autostart_get():
     return MAC and PLIST.exists()
 
 
+def task_set(on):
+    """Задача «Pult» в планировщике Windows. Программы из ключа Run система придерживает на минуту-две после
+    входа, и всё это время телефону не к чему подключаться; задача запускается сразу."""
+    import subprocess
+    if os.environ.get("PULT_DATA") or os.environ.get("PULT_PORT"):
+        return                                          # пробный запуск — настройки системы не трогаем
+    cmd = launch_cmd()
+    env = dict(os.environ, PULT_EXE=cmd[0], PULT_ARGS=subprocess.list2cmdline(cmd[1:]))
+    ps = ('$a = New-ScheduledTaskAction -Execute $env:PULT_EXE -Argument $env:PULT_ARGS;'
+          '$t = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\\$env:USERNAME";'
+          '$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries '
+          '-ExecutionTimeLimit ([TimeSpan]::Zero) -Priority 4;'
+          'Register-ScheduledTask -TaskName Pult -Action $a -Trigger $t -Settings $s -Force | Out-Null'
+          ) if on else 'Unregister-ScheduledTask -TaskName Pult -Confirm:$false -ErrorAction SilentlyContinue'
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], env=env,
+                       capture_output=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+    except (OSError, subprocess.SubprocessError) as e:
+        print("автозапуск:", type(e).__name__, e, flush=True)      # остаётся ключ Run
+
+
 def autostart_set(on):
     if WIN:
+        threading.Thread(target=task_set, args=(on,), name="autostart").start()
         import subprocess
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0,
@@ -376,11 +399,13 @@ class Window:
 
 
 def main():
-    if already_running():
-        return
     hidden = "--hidden" in sys.argv
+    if already_running(show=not hidden):
+        return
     start_core()
     start_link()
+    if WIN and autostart_get():                        # и тем, кто включил автозапуск раньше
+        threading.Thread(target=task_set, args=(True,), daemon=True, name="autostart").start()
     w = Window(hidden)
     listen_show(w.show)
     w.root.mainloop()

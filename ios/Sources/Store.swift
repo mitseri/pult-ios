@@ -161,7 +161,7 @@ final class Store {
                 }
                 self.online = false
                 try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
-                delay = min(delay * 2, 8)
+                delay = min(delay * 2, 2)         // компьютер только включился — не ждать лишнего
             }
         }
     }

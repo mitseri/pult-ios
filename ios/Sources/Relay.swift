@@ -132,6 +132,7 @@ final class RelayConn {
     private var waiters: [Int: CheckedContinuation<(Int, Data), Error>] = [:]
     private var parts: [Int: [Int: String]] = [:]
     private var streams: [Int: AsyncThrowingStream<String, Error>.Continuation] = [:]
+    private var greeted: Set<Int> = []
 
     init(pair: RelayPair, otp: String? = nil) {
         self.pair = pair
@@ -256,7 +257,7 @@ final class RelayConn {
 
     private func dispatch(_ m: [String: Any]) {
         guard let id = m["id"] as? Int else { return }
-        if let ev = m["ev"] as? String { streams[id]?.yield(ev); return }
+        if let ev = m["ev"] as? String { greeted.insert(id); streams[id]?.yield(ev); return }
         if m["end"] != nil { streams.removeValue(forKey: id)?.finish(throwing: APIError(message: "поток закрыт")); return }
         let status = m["s"] as? Int ?? 0
         if let j = m["j"] as? String {
@@ -353,6 +354,13 @@ final class RelayConn {
                     self.streams[id] = cont
                     cont.onTermination = { _ in Task { @MainActor in self.streams[id] = nil } }
                     try await self.send(["id": id, "m": "EVENTS", "p": path])
+                    // Комп сразу отвечает приветствием. Молчит — связь пустая (ping отвечает сам ретранслятор), заново.
+                    Task {
+                        try? await Task.sleep(nanoseconds: 7_000_000_000)
+                        if self.streams[id] != nil, !self.greeted.contains(id) {
+                            self.drop(APIError(message: "Компьютер не отвечает"))
+                        }
+                    }
                 } catch {
                     cont.finish(throwing: error)
                 }
