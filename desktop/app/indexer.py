@@ -17,6 +17,7 @@ import psutil
 
 import auth
 import db
+import moves
 from paths import DATA
 import rules
 
@@ -393,9 +394,9 @@ def rebuild_chats(con, meta, procs=None):
     oc = own.get("chats") or {}
     over = own.get("over") or {}            # имя, проект, закреп, архив, заданные в новом ядре
     hidden = hidden_ids()
-    moved = {**(meta.get("moved") or {}), **(own.get("moved") or {})}
     run = dict(_run)
-    nxt = {old: v.get("to") for old, v in moved.items() if isinstance(v, dict) and v.get("to")}
+    # переезды берём из всех источников по отдельности: один чат могли перевезти обе программы
+    nxt, lost = moves.pick(meta.get("moved"), _read_json(auth.EXTERN_OWN).get("moved"), _read_json(OWN_FILE).get("moved"))
     kids = {}
     for sid, c in mc.items():
         if isinstance(c, dict) and c.get("from"):
@@ -465,6 +466,8 @@ def rebuild_chats(con, meta, procs=None):
         desk = any((mc.get(x) or {}).get("desk") or x in oc for x in ch)
         first = next((sess[x]["first_text"] for x in have if sess[x]["first_text"]), "")
         service = not desk and (sess[have[0]]["entry"] == "sdk-cli" or any(p in first for p in SERVICE_FIRST))
+        if root in lost and sum(sess[x]["msgs"] for x in have) <= 1 and not first:
+            service = True                  # пустая ветка двойного переезда: кроме передачи дел там ничего
         read_at = max(max((float(rd.get(x) or 0) for x in ch if isinstance(rd.get(x), (int, float))), default=0.0), reads.get(root) or 0.0)
         last_at = sess[newest]["last_at"]
         state, note = chat_state(sess[have[-1]], procs.get(have[-1]), archive, last_at > read_at + 1 and sess[newest]["last_who"] == "claude", run.get(ch[-1]))

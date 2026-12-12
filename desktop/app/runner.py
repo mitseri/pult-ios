@@ -21,6 +21,7 @@ import psutil
 
 import auth
 import helpdoc
+import moves
 import prefs
 import rules
 
@@ -123,11 +124,40 @@ def own_chat(sid):
     return OWN["chats"].setdefault(sid, {})
 
 
+def extern_own():
+    """own.json личного пульта (только чтение): какие чаты он ведёт и куда переносил."""
+    try:
+        j = json.loads(auth.EXTERN_OWN.read_text(encoding="utf-8"))
+        return j if isinstance(j, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def extern_runs():
+    """Работает ли сейчас runner личного пульта."""
+    for p in psutil.process_iter(["cmdline"]):
+        if any(a.replace("\\", "/").endswith("remote-control/core2/runner.py") for a in p.info["cmdline"] or ()):
+            return True
+    return False
+
+
+def foreign_owns(sid):
+    """Переезд этого чата — дело личного пульта: он его уже перевёз, или это его чат и он работает.
+    Иначе обе программы перевезут один чат, и разговор раздвоится."""
+    ext = extern_own()
+    moved = ext.get("moved") or {}
+    if sid in moved:
+        return True
+    ours = sid in (ext.get("chats") or {}) or any((v or {}).get("to") == sid for v in moved.values())
+    return ours and extern_runs()
+
+
 def follow(sid):
-    """Свежая сессия чата с учётом переездов нового ядра."""
+    """Свежая сессия чата с учётом переездов обеих программ."""
+    nxt = moves.pick(extern_own().get("moved"), OWN["moved"])[0]
     seen = {sid}
     while True:
-        to = (OWN["moved"].get(sid) or {}).get("to")
+        to = nxt.get(sid)
         if not to or to in seen:
             return sid
         sid = to
@@ -523,6 +553,8 @@ class Proc:
         born = (OWN["chats"].get(self.sid) or {}).get("born") or 0
         if not on or self.ctx <= limit or time.time() - born < ROLL_PAUSE or self.sid in OWN["moved"] or not self.alive():
             return
+        if foreign_owns(self.sid):
+            return
         self.stage = "handoff"
         log(f"чат {self.sid[:8]} больше порога ({self.ctx} > {limit}) — прошу передачу дел")
         self.say(HANDOFF_ASK)
@@ -572,8 +604,9 @@ project_hint = {}           # проект чата, как его видит с
 def move(pr, text):
     """Передача дел готова: новая сессия в той же цепочке. id чата и лента не меняются."""
     pend, pr.pend = pr.pend, []
-    if len(text) < 200:
-        log(f"чат {pr.sid[:8]}: передача дел не получилась, переезд отменён")
+    taken = foreign_owns(pr.sid)         # пока писали передачу дел, чат мог перевезти личный пульт
+    if taken or len(text) < 200:
+        log(f"чат {pr.sid[:8]}: " + ("его переносит личный пульт" if taken else "передача дел не получилась") + ", переезд отменён")
         set_state(pr.sid, "idle")
         if pend:
             pr.say("\n\n".join(pend))
