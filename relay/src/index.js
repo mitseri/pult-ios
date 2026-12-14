@@ -4,6 +4,7 @@ import { DurableObject } from "cloudflare:workers";
 
 const ROOM_RE = /^[A-Za-z0-9_-]{22,64}$/;
 const MAX_PHONES = 8;
+const PHONE_IDLE = 60 * 1000;         // приложение шлёт ping раз в 15 с; молчит минуту — соединение брошено
 const MAX_FRAME = 1024 * 1024;       // предел кадра Cloudflare — 1 МиБ
 const PHONE_RATE = 600;              // кадров в минуту с одного телефона (600 × 480 КБ ≈ 280 МБ/мин — хватает на видео)
 const CODE_TTL = 10 * 60 * 1000;     // код входа живёт 10 минут
@@ -78,10 +79,21 @@ export class Room extends DurableObject {
       this.toPhones({ t: "pc", on: true });
     } else {
       if (!(await this.ctx.storage.get("pc"))) return new Response("no such pc", { status: 404 });
-      if (this.phones().length >= MAX_PHONES) return new Response("busy", { status: 429 });
+      // Брошенные соединения (телефон уснул, сменил сеть) занимают места — закрываем их сами
+      const now = Date.now(), alive = [];
+      for (const w of this.phones()) {
+        const a = w.deserializeAttachment() || {};
+        if (now - (a.seen || 0) > PHONE_IDLE) this.dropPhone(w, a);
+        else alive.push({ w, a });
+      }
+      if (alive.length >= MAX_PHONES) {                 // мест всё равно нет — уступает самое давно молчащее
+        alive.sort((x, y) => x.a.seen - y.a.seen);
+        this.dropPhone(alive[0].w, alive[0].a);
+        this.toPc({ t: "full" });
+      }
       const sid = crypto.randomUUID().replaceAll("-", "").slice(0, 16);
       this.ctx.acceptWebSocket(server, ["ph", "ph:" + sid]);
-      server.serializeAttachment({ role: "ph", sid, win: 0, n: 0 });
+      server.serializeAttachment({ role: "ph", sid, win: 0, n: 0, seen: now });
       server.send(JSON.stringify({ t: "hello", sid, pc: this.ctx.getWebSockets("pc").length > 0 }));
       this.toPc({ t: "open", sid });
     }
@@ -146,7 +158,12 @@ export class Room extends DurableObject {
   }
 
   phones() {
-    return this.ctx.getWebSockets("ph");
+    return this.ctx.getWebSockets("ph").filter((w) => w.readyState === 1);   // закрываемые места не занимают
+  }
+
+  dropPhone(w, a) {
+    try { w.close(4008, "idle"); } catch {}
+    this.toPc({ t: "close", sid: a.sid });
   }
 
   toPc(obj) {
@@ -164,6 +181,7 @@ export class Room extends DurableObject {
       const minute = Math.floor(Date.now() / 60000);
       if (a.win !== minute) { a.win = minute; a.n = 0; }
       if (++a.n > PHONE_RATE) return ws.close(4029, "rate");
+      a.seen = Date.now();
       ws.serializeAttachment(a);
       if (msg === "ping") return ws.send("pong");
       this.toPc({ t: "m", sid: a.sid, d: msg });

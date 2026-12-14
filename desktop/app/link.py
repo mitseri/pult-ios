@@ -58,6 +58,19 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
+def problems(lines):
+    """Отдельный файл только с проблемами (телефона и компьютера) — чтобы было что чинить."""
+    try:
+        f = DATA / "problems.log"
+        if f.exists() and f.stat().st_size > 1_000_000:
+            f.replace(DATA / "problems.old.log")
+        with open(f, "a", encoding="utf-8") as out:
+            for x in lines:
+                out.write(time.strftime("%d.%m %H:%M:%S ") + " ".join(str(x).split())[:300] + "\n")
+    except OSError as e:
+        log("не записал проблему:", e)
+
+
 # ---------- состояние ----------
 def clean_opts(o):
     """Настройки уведомлений телефона: какие события, текст ответа, тихие часы (минуты от полуночи, сдвиг пояса)."""
@@ -310,6 +323,16 @@ class Phone:
                 save(st)
                 log(f"[{self.sid}] push-токен {'сохранён' if b.get('on', True) else 'выключен'}")
             return await self.send({"id": rid, "s": 200 if ok else 400, "j": json.dumps({"ok": ok})})
+        if m == "POST" and p == "/link/log":             # телефон отдаёт записанные у себя проблемы
+            try:
+                b = msg["b"] if "b" in msg else json.loads(base64.b64decode(msg.get("raw") or ""))
+                lines = b["lines"][-100:]
+                ok = isinstance(lines, list)
+            except (ValueError, KeyError, TypeError):
+                ok = False
+            if ok:
+                problems(f"телефон: {x}" for x in lines)
+            return await self.send({"id": rid, "s": 200 if ok else 400, "j": json.dumps({"ok": ok})})
         if m == "POST" and p == "/link/unpair":          # телефон просит забыть его
             st = load()
             st["devices"] = [d for d in st["devices"] if d["pk"] != self.pk]
@@ -431,6 +454,7 @@ class Link:
             took, waited = time.monotonic() - t, t - queued
             if took > 1 or waited > 1:
                 log(f"[{sid}] медленная отправка: ждала {waited:.1f} с, шла {took:.1f} с")
+                problems([f"комп: медленная отправка на телефон: ждала {waited:.1f} с, шла {took:.1f} с"])
 
     async def lag(self):
         """Пишет в журнал, если что-то остановило всю связь."""
@@ -439,6 +463,7 @@ class Link:
             await asyncio.sleep(1)
             if time.monotonic() - t > 2:
                 log(f"связь стояла {time.monotonic() - t - 1:.1f} с")
+                problems([f"комп: связь стояла {time.monotonic() - t - 1:.1f} с"])
 
     # ---------- push: чат закончил работу -> уведомление на телефоны ----------
     def watch_runs(self, loop):
@@ -598,6 +623,9 @@ class Link:
                 ph.close()
         elif t == "pushr":
             self.push_result(o)
+        elif t == "full":
+            log("ретранслятор: места для телефона кончились, закрыл самое старое соединение")
+            problems(["комп: места для телефона на ретрансляторе кончились, закрыто самое старое соединение"])
         elif t == "m" and sid in self.phones:
             await self.phones[sid].on_frame(o["d"])
 

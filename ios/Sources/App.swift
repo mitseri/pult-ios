@@ -79,8 +79,10 @@ struct PultApp: App {
             }
             .onAppear { let a = CommandLine.arguments; if a.contains("-demo") { theme = a.contains("-dark") ? "dark" : "light" } }
             .onAppear { KeyboardDismisser.shared.install() }
+            .onAppear { HangWatch.shared.start() }
             .onChange(of: PushHub.shared.token) { _, t in if let t { Task { await store.sendPushToken(t) } } }
             .onChange(of: phase) { _, p in
+                HangWatch.shared.set(active: p == .active)
                 if p == .active { store.foreground(); Task { await subs.refresh() } } else if p == .background { store.background() }
             }
         }

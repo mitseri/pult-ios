@@ -137,6 +137,9 @@ final class RelayConn {
     private var fails = 0                       // неудачных подключений подряд
     private var attempts = 0
     private var helloMs = 0
+    private var stage = ""                      // на чём остановилось последнее подключение
+    private var why = ""                        // и из-за чего
+    private var flushing = false
     private var waiters: [Int: CheckedContinuation<(Int, Data), Error>] = [:]
     private var parts: [Int: [Int: String]] = [:]
     private var streams: [Int: AsyncThrowingStream<String, Error>.Continuation] = [:]
@@ -195,9 +198,12 @@ final class RelayConn {
         }
         let started = Date()
         attempts = 0
+        stage = ""
+        why = ""
         let link: Link
         do { link = try await fastest(url: url, pcKey: pcKey) } catch {
             fails += 1
+            ProblemLog.add("не подключился: \(error.localizedDescription) · этап: \(stage) · \(why) · попыток \(attempts)")
             web.finishTasksAndInvalidate()
             web = URLSession(configuration: .default)
             throw error
@@ -208,7 +214,22 @@ final class RelayConn {
         sess = link.sess
         Task { await self.readLoop(link.ws) }
         Task { await self.pingLoop(link.ws) }
+        let took = Date().timeIntervalSince(started)
+        if took > 3 { ProblemLog.add("долго подключался: \(Int(took)) с · попыток \(attempts) · \(why)") }
         report(total: started)
+        Task { await self.flush() }
+    }
+
+    /// Отдать записанные проблемы на ПК. Стираются только когда ПК подтвердил, что записал.
+    private func flush() async {
+        let lines = ProblemLog.pending()
+        guard !lines.isEmpty, !flushing, sess != nil,
+              let body = try? JSONSerialization.data(withJSONObject: ["lines": lines]) else { return }
+        flushing = true
+        defer { flushing = false }
+        if let r = try? await once(method: "POST", path: "/link/log", body: body, ctype: "application/json", headers: [:]), r.0 == 200 {
+            ProblemLog.sent(lines)
+        }
     }
 
     /// Старая программа на ПК просто запишет эту строку в журнал и ответит «нет такого» — ответ никто не ждёт.
@@ -276,6 +297,7 @@ final class RelayConn {
         let began = Date()
         ws.resume()
         dialing.append(ws)
+        stage = "ретранслятор не отвечает"
         // Рукопожатие не должно висеть: без этого «Подключаюсь…» могло тянуться минутами и держало все запросы.
         let watchdog = Task {
             try await Task.sleep(nanoseconds: 10_000_000_000)
@@ -291,6 +313,7 @@ final class RelayConn {
             try await ws.send(.string(String(decoding: try JSONSerialization.data(withJSONObject: hi), as: UTF8.self)))
             let hello = try await recvJSON(ws)
             let answered = Int(Date().timeIntervalSince(began) * 1000)
+            stage = "ретранслятор ответил, компьютер — нет"
             guard hello["t"] as? String == "hello" else { throw APIError(message: "Ретранслятор не ответил") }
             if hello["pc"] as? Bool != true { throw APIError(message: "Компьютер «\(pair.n)» \(Self.pcAway)") }
             let back = try await recvJSON(ws)
@@ -308,6 +331,11 @@ final class RelayConn {
             helloMs = answered
             return (ws, s)
         } catch {
+            if let code = (ws.response as? HTTPURLResponse)?.statusCode, code != 101 {
+                why = "ретранслятор отказал: \(code)"
+            } else if (error as NSError).code != NSURLErrorCancelled {
+                why = "\(error.localizedDescription) (\((error as NSError).code))"
+            }
             ws.cancel(with: .goingAway, reason: nil)
             throw error
         }
@@ -326,12 +354,15 @@ final class RelayConn {
         let sent = Date()
         Task { try? await ws.send(.string("ping")) }
         try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-        if self.ws === ws, lastSeen < sent { drop() }
+        if self.ws === ws, lastSeen < sent {
+            ProblemLog.add("связь замолчала: нет ответа \(wait) с")
+            drop()
+        }
     }
 
     /// Вернулись в приложение: быстро проверить, жива ли старая связь.
     func check() {
-        if let w = ws { Task { await probe(w, wait: 2.5) } }
+        if let w = ws { Task { await probe(w, wait: 2.5); await flush() } }
     }
 
     private func readLoop(_ ws: URLSessionWebSocketTask) async {
@@ -346,7 +377,10 @@ final class RelayConn {
                 dispatch(try s.open(frame))
             }
         } catch {
-            if self.ws === ws { drop(error) }        // старое, уже брошенное соединение не должно рвать новое
+            if self.ws === ws {                      // старое, уже брошенное соединение не должно рвать новое
+                ProblemLog.add("связь оборвалась: \(error.localizedDescription)")
+                drop(error)
+            }
         }
     }
 
@@ -445,7 +479,9 @@ final class RelayConn {
             }
             Task {                                               // не ждать вечно
                 try? await Task.sleep(nanoseconds: 120_000_000_000)
-                self.waiters.removeValue(forKey: id)?.resume(throwing: APIError(message: "Компьютер не ответил"))
+                guard let waiting = self.waiters.removeValue(forKey: id) else { return }
+                ProblemLog.add("2 минуты нет ответа: \(method) \(path.prefix { $0 != "?" })")
+                waiting.resume(throwing: APIError(message: "Компьютер не ответил"))
             }
         }
     }
@@ -465,6 +501,7 @@ final class RelayConn {
                     Task {
                         try? await Task.sleep(nanoseconds: 7_000_000_000)
                         if self.streams[id] != nil, !self.greeted.contains(id) {
+                            ProblemLog.add("компьютер 7 с не отвечал после подключения")
                             self.drop(APIError(message: "Компьютер не отвечает"))
                         }
                     }
