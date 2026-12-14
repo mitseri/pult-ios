@@ -18,6 +18,7 @@ if getattr(sys, "frozen", False) and len(sys.argv) > 1 and sys.argv[1] == "--run
     sys.exit(0)
 
 from paths import DATA, MAC, PORT, WIN  # noqa: E402
+import access  # noqa: E402
 import steps  # noqa: E402
 
 if sys.stdout is None:                      # окно без консоли: печать — в файл
@@ -211,6 +212,10 @@ class Window:
         tk.Checkbutton(r, text="Запускать при входе в систему", variable=self.auto, command=self.toggle_auto,
                        font=self.f["t"], bg=BG, fg=FG, activebackground=BG, selectcolor=BG,
                        highlightthickness=0).pack(anchor="w", **pad)
+        self.free = tk.BooleanVar(value=access.free_screen())
+        tk.Checkbutton(r, text="Управлять с телефона без вопроса", variable=self.free, command=self.toggle_free,
+                       font=self.f["t"], bg=BG, fg=FG, activebackground=BG, selectcolor=BG,
+                       highlightthickness=0).pack(anchor="w", **pad)
         tk.Label(r, text="Телефоны", font=self.f["t"], bg=BG, fg=MUTED).pack(anchor="w", pady=(12, 4), **pad)
         self.phones = tk.Frame(r, bg=BG)
         self.phones.pack(fill="x", **pad)
@@ -308,6 +313,13 @@ class Window:
             autostart_set(self.auto.get())
         except OSError:
             self.auto.set(autostart_get())
+
+    def toggle_free(self):
+        try:
+            access.free_screen(self.free.get())
+        except OSError:
+            pass
+        self.free.set(access.free_screen())
 
     def unpair(self, pk):
         st = self.link.load()

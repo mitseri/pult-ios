@@ -184,6 +184,8 @@ def gate(path, fn):
         if path == "/api/pc" and d.get("a") == "scan":      # поиск ничего не меняет
             return fn(d)
         if not access.confirm(kind, text):
+            if kind == "screen":
+                raise ValueError("Компьютер ждёт «Разрешить» в своём окне. Чтобы не спрашивал, включи в программе «Пульт» на компьютере «Управлять с телефона без вопроса».")
             raise ValueError("Не разрешено на компьютере.")
         return fn(d)
     return run

@@ -5,12 +5,24 @@ import sys
 import threading
 import time
 
+from paths import DATA
+
 TTL = 600
-WAIT = 60
+WAIT = 45                       # меньше, чем телефон ждёт ответ: ошибка успевает дойти
 _grants = {}
 _lock = threading.Lock()
 WIN = sys.platform == "win32"
 log = print
+# Галочка в окне программы: мышь и клавиатура без вопроса. Ставится только на самом компьютере.
+FREE_SCREEN = DATA / "screen_free"
+
+
+def free_screen(on=None):
+    if on is True:
+        FREE_SCREEN.write_text("1")
+    elif on is False:
+        FREE_SCREEN.unlink(missing_ok=True)
+    return FREE_SCREEN.exists()
 
 
 def _ask(text):
@@ -32,6 +44,8 @@ def _ask(text):
 
 def confirm(kind, text):
     """True — можно. Окно показывается только при первом обращении за 10 минут."""
+    if kind == "screen" and free_screen():
+        return True
     with _lock:
         if _grants.get(kind, 0) > time.time():
             return True
