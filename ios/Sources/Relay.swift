@@ -126,6 +126,7 @@ final class RelayConn {
     private var otp: String?
     private let sk: Curve25519.KeyAgreement.PrivateKey
     private var ws: URLSessionWebSocketTask?
+    private var web = URLSession(configuration: .default)   // после неудачи берём новую — как перезапуск приложения
     private var sess: E2ESession?
     private var connecting: Task<Void, Error>?
     private var dialing: [URLSessionWebSocketTask] = []   // идут рукопожатия
@@ -195,7 +196,12 @@ final class RelayConn {
         let started = Date()
         attempts = 0
         let link: Link
-        do { link = try await fastest(url: url, pcKey: pcKey) } catch { fails += 1; throw error }
+        do { link = try await fastest(url: url, pcKey: pcKey) } catch {
+            fails += 1
+            web.finishTasksAndInvalidate()
+            web = URLSession(configuration: .default)
+            throw error
+        }
         dialing.filter { $0 !== link.ws }.forEach { $0.cancel(with: .goingAway, reason: nil) }
         dialing = []
         ws = link.ws
@@ -243,6 +249,15 @@ final class RelayConn {
                 }
             }
             attempt()
+            // Общий предел: если система не вернула ответ даже после отмены сокета, иначе «нет связи» висит до перезапуска.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 14_000_000_000)
+                if race.over { return }
+                race.over = true
+                self.dialing.forEach { $0.cancel(with: .goingAway, reason: nil) }
+                self.dialing = []
+                cont.resume(throwing: APIError(message: "Компьютер не ответил"))
+            }
             // При привязке по QR код одноразовый — тут только одна попытка.
             if otp == nil {
                 Task { @MainActor in
@@ -257,7 +272,7 @@ final class RelayConn {
     }
 
     private func handshake(url: URL, pcKey: Data) async throws -> Link {
-        let ws = URLSession.shared.webSocketTask(with: url)
+        let ws = web.webSocketTask(with: url)
         ws.maximumMessageSize = 4 << 20
         let began = Date()
         ws.resume()
