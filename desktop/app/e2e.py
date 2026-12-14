@@ -13,6 +13,7 @@ import base64
 import json
 import os
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
@@ -55,6 +56,9 @@ def hello(static_priv=None):
     return msg, e, n
 
 
+WINDOW = 64
+
+
 class Session:
     """is_pc=True — сторона ПК. Ключи из рукопожатия, счётчики свои у каждой стороны."""
 
@@ -67,6 +71,7 @@ class Session:
         self.rx = ChaCha20Poly1305(k_up if is_pc else k_down)
         self.ntx = 0
         self.nrx = 0
+        self.skipped = set()
 
     @staticmethod
     def _nonce(i):
@@ -79,6 +84,18 @@ class Session:
 
     def open(self, frame):
         ct = b64d(json.loads(frame)["c"])
-        pt = self.rx.decrypt(self._nonce(self.nrx), ct, None)    # чужой/повторный кадр -> InvalidTag
-        self.nrx += 1
+        # Телефон шлёт несколько запросов разом, и кадры могут обогнать друг друга. Принимаем номера
+        # из небольшого окна вперёд и пропущенные раньше; каждый номер — один раз (повтор не пройдёт).
+        for i in (self.nrx, *sorted(self.skipped), *range(self.nrx + 1, self.nrx + WINDOW)):
+            try:
+                pt = self.rx.decrypt(self._nonce(i), ct, None)
+                break
+            except InvalidTag:
+                pass
+        else:
+            raise InvalidTag()          # чужой или повторный кадр
+        if i >= self.nrx:
+            self.skipped.update(range(self.nrx, i))
+            self.nrx = i + 1
+        self.skipped = {n for n in self.skipped if n != i and n >= self.nrx - WINDOW}
         return json.loads(pt)

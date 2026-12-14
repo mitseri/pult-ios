@@ -290,7 +290,13 @@ final class RelayConn {
 
     private func send(_ obj: [String: Any]) async throws {
         guard let ws, let sess else { throw APIError(message: "Нет связи") }
-        try await ws.send(.string(try sess.seal(obj)))
+        // Отдаём сокету сразу после шифрования, без переключения потоков: номера кадров должны идти по порядку.
+        let frame = try sess.seal(obj)
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            ws.send(.string(frame)) { e in
+                if let e { c.resume(throwing: e) } else { c.resume() }
+            }
+        }
     }
 
     // MARK: запросы
