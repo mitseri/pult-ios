@@ -747,5 +747,12 @@ private struct FeedList: View, Equatable {
                 .onDisappear { onEnd(false) }
         }
         .padding(.vertical, 12)
+        .environment(\.chatPhotos, photos)
+    }
+
+    /// Все фото ленты по порядку, без повторов.
+    private var photos: [String] {
+        var seen = Set<String>()
+        return feed.filter { $0.who != "tool" }.flatMap { ChatPhoto.paths(in: $0.text ?? "") }.filter { seen.insert($0).inserted }
     }
 }

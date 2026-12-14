@@ -1,11 +1,18 @@
 import SwiftUI
 
 private struct ChatIDKey: EnvironmentKey { static let defaultValue = "" }
+private struct ChatPhotosKey: EnvironmentKey { static let defaultValue: [String] = [] }
 
 extension EnvironmentValues {
     var chatID: String {
         get { self[ChatIDKey.self] }
         set { self[ChatIDKey.self] = newValue }
+    }
+
+    /// Все фото открытой ленты по порядку — чтобы листать их в полноэкранном просмотре.
+    var chatPhotos: [String] {
+        get { self[ChatPhotosKey.self] }
+        set { self[ChatPhotosKey.self] = newValue }
     }
 }
 
@@ -14,6 +21,7 @@ struct ChatPhoto: View {
     let path: String
     @Environment(Store.self) private var store
     @Environment(\.chatID) private var chatID
+    @Environment(\.chatPhotos) private var gallery
     @State private var image: UIImage?
     @State private var full = false
     @State private var gone = false
@@ -69,40 +77,62 @@ struct ChatPhoto: View {
         }
         .task(id: chatID + path) { await load() }
         .fullScreenCover(isPresented: $full) {
-            if let image { PhotoFull(image: image) }
+            if let image {
+                PhotoFull(image: image, paths: gallery.contains(path) ? gallery : [path], start: path, chatID: chatID)
+            }
         }
     }
 
     private func load() async {
-        let key = (chatID + "|" + path) as NSString
-        if let c = Self.cache.object(forKey: key) { image = c; return }
-        guard !store.demo, !chatID.isEmpty,
-              let c = chatID.addingPercentEncoding(withAllowedCharacters: .pultSafe),
-              let p = path.addingPercentEncoding(withAllowedCharacters: .pultSafe) else { return }
+        guard !store.demo, !chatID.isEmpty else { return }
+        if let im = await Self.fetch(path, chat: chatID, store: store) { image = im }
+        else if !Task.isCancelled { gone = true }          // файла уже нет на компе — остаётся его имя
+    }
+
+    static func fetch(_ path: String, chat: String, store: Store) async -> UIImage? {
+        let key = (chat + "|" + path) as NSString
+        if let c = cache.object(forKey: key) { return c }
+        guard let c = chat.addingPercentEncoding(withAllowedCharacters: .pultSafe),
+              let p = path.addingPercentEncoding(withAllowedCharacters: .pultSafe) else { return nil }
         // Только что отправленное фото комп ещё может не записать в переписку — пробуем несколько раз.
         for wait in [0, 2, 5, 10] {
             try? await Task.sleep(for: .seconds(wait))
-            if Task.isCancelled { return }
+            if Task.isCancelled { return nil }
             if let d = try? await store.api.data("/api/media?s=1&chat=\(c)&p=\(p)"), let im = UIImage(data: d) {
-                Self.cache.setObject(im, forKey: key)
-                image = im
-                return
+                cache.setObject(im, forKey: key)
+                return im
             }
         }
-        gone = true          // файла уже нет на компе — остаётся его имя
+        return nil
     }
 }
 
-/// Фото на весь экран: увеличение пальцами и двойным касанием, «Поделиться», закрытие свайпом вниз или вверх.
+/// Фото на весь экран: увеличение пальцами и двойным касанием, «Поделиться», закрытие свайпом вниз или вверх,
+/// влево и вправо — предыдущее и следующее фото чата.
 struct PhotoFull: View {
-    let image: UIImage
+    private let paths: [String]
+    private let chatID: String
+    @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var drag: CGFloat = 0
+    @State private var current: String
+    @State private var loaded: [String: UIImage]
+    @State private var missing: Set<String> = []
+
+    init(image: UIImage, paths: [String] = [], start: String = "", chatID: String = "") {
+        self.paths = paths.isEmpty ? [start] : paths
+        self.chatID = chatID
+        _current = State(initialValue: start)
+        _loaded = State(initialValue: [start: image])
+    }
+
+    private var image: UIImage? { loaded[current] }
 
     var body: some View {
-        ZoomImage(image: image, onDrag: { drag = $0 }, onEnd: { close in
-            if close { dismiss() } else { withAnimation(.spring(duration: 0.3)) { drag = 0 } }
-        })
+        TabView(selection: $current) {
+            ForEach(paths, id: \.self) { page($0).tag($0) }
+        }
+            .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
             .offset(y: drag)
             .background(Color.black.opacity(1 - min(abs(drag) / 400, 0.7)).ignoresSafeArea())
@@ -112,12 +142,36 @@ struct PhotoFull: View {
                     Button { dismiss() } label: { Image(systemName: "xmark").padding(12).background(Circle().fill(.black.opacity(0.5))) }
                         .accessibilityLabel("Закрыть")
                     Spacer()
-                    ShareLink(item: Image(uiImage: image), preview: SharePreview("Фото", image: Image(uiImage: image))) {
-                        Image(systemName: "square.and.arrow.up").padding(12).background(Circle().fill(.black.opacity(0.5)))
+                    if paths.count > 1, let i = paths.firstIndex(of: current) {
+                        Text("\(i + 1) из \(paths.count)").font(.subheadline.weight(.semibold).monospacedDigit())
+                            .padding(.horizontal, 12).padding(.vertical, 6).background(Capsule().fill(.black.opacity(0.5)))
+                        Spacer()
+                    }
+                    if let image {
+                        ShareLink(item: Image(uiImage: image), preview: SharePreview("Фото", image: Image(uiImage: image))) {
+                            Image(systemName: "square.and.arrow.up").padding(12).background(Circle().fill(.black.opacity(0.5)))
+                        }
                     }
                 }
                 .font(.title3.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 12)
             }
+    }
+
+    @ViewBuilder private func page(_ path: String) -> some View {
+        if let im = loaded[path] {
+            ZoomImage(image: im, onDrag: { drag = $0 }, onEnd: { close in
+                if close { dismiss() } else { withAnimation(.spring(duration: 0.3)) { drag = 0 } }
+            })
+            .ignoresSafeArea()
+        } else if missing.contains(path) {
+            Label("Фото уже нет на компе", systemImage: "photo").foregroundStyle(.white.opacity(0.7))
+        } else {
+            ProgressView().tint(.white)
+                .task {
+                    if let im = await ChatPhoto.fetch(path, chat: chatID, store: store) { loaded[path] = im }
+                    else if !Task.isCancelled { missing.insert(path) }
+                }
+        }
     }
 }
 
