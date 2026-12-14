@@ -548,11 +548,13 @@ struct MessageView: View {
         } else {
             let vy = VyborRef.parse(m.text ?? "")
             let parsed = Choices.parse(vy.text)
+            let photos = ChatPhoto.paths(in: parsed.text)
+            let shown = photos.isEmpty ? parsed.text : ChatPhoto.strip(parsed.text)
             VStack(alignment: m.who == "me" ? .trailing : .leading, spacing: 8) {
                 Text(m.who == "me" ? "Вы" : "Ответ")
                     .font(.caption2.weight(.bold)).foregroundStyle(m.who == "me" ? Color.pDim : Color.pBlue)
                     .padding(.horizontal, 6).padding(.bottom, -4)
-                ForEach(Array(CopyBlocks.split(parsed.text).enumerated()), id: \.offset) { _, seg in
+                ForEach(Array(CopyBlocks.split(shown).enumerated()), id: \.offset) { _, seg in
                     if seg.code {
                         CopyCard(text: seg.text, plain: seg.plain)
                     } else {
@@ -577,7 +579,7 @@ struct MessageView: View {
                             }
                     }
                 }
-                ForEach(ChatPhoto.paths(in: parsed.text), id: \.self) { ChatPhoto(path: $0) }
+                ForEach(photos, id: \.self) { ChatPhoto(path: $0) }
                 if let v = vy.ref {
                     Button { onVybor(v) } label: {
                         HStack(spacing: 10) {

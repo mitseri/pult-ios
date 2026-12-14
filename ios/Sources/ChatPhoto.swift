@@ -33,6 +33,23 @@ struct ChatPhoto: View {
         return Array(out.prefix(12))
     }
 
+    /// Текст без строк, в которых только путь к картинке: вместо них ниже стоят сами фото.
+    static func strip(_ text: String) -> String {
+        let marks = CharacterSet(charactersIn: " \t`*•->")
+        var lines = text.components(separatedBy: "\n").filter { line in
+            let t = line.trimmingCharacters(in: marks)
+            guard let p = paths(in: t).first else { return true }
+            return t != p
+        }
+        if lines.count == text.components(separatedBy: "\n").count { return text }
+        // Подпись к вложениям без самих путей не нужна.
+        while let last = lines.last?.trimmingCharacters(in: .whitespaces),
+              last.isEmpty || last.hasPrefix("Файлы (лежат на компе") || last == "Посмотри файлы." {
+            lines.removeLast()
+        }
+        return lines.joined(separator: "\n").replacingOccurrences(of: "\n\n\n+", with: "\n\n", options: .regularExpression)
+    }
+
     var body: some View {
         Group {
             if let image {
@@ -45,6 +62,9 @@ struct ChatPhoto: View {
             } else if !gone && !store.demo {
                 ProgressView().frame(width: 120, height: 90)
                     .background(Color.pPanel.opacity(0.94), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else {
+                Label(path.split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map(String.init) ?? "фото", systemImage: "photo")
+                    .font(.footnote).foregroundStyle(Color.pDim)
             }
         }
         .task(id: chatID + path) { await load() }
@@ -59,12 +79,17 @@ struct ChatPhoto: View {
         guard !store.demo, !chatID.isEmpty,
               let c = chatID.addingPercentEncoding(withAllowedCharacters: .pultSafe),
               let p = path.addingPercentEncoding(withAllowedCharacters: .pultSafe) else { return }
-        if let d = try? await store.api.data("/api/media?s=1&chat=\(c)&p=\(p)"), let im = UIImage(data: d) {
-            Self.cache.setObject(im, forKey: key)
-            image = im
-        } else if !Task.isCancelled {
-            gone = true          // файла уже нет на компе — остаётся путь в тексте
+        // Только что отправленное фото комп ещё может не записать в переписку — пробуем несколько раз.
+        for wait in [0, 2, 5, 10] {
+            try? await Task.sleep(for: .seconds(wait))
+            if Task.isCancelled { return }
+            if let d = try? await store.api.data("/api/media?s=1&chat=\(c)&p=\(p)"), let im = UIImage(data: d) {
+                Self.cache.setObject(im, forKey: key)
+                image = im
+                return
+            }
         }
+        gone = true          // файла уже нет на компе — остаётся его имя
     }
 }
 
