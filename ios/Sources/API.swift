@@ -88,6 +88,22 @@ struct RunEvent: Decodable {
     var chat: String?
 }
 
+extension RunEvent {
+    private enum Key: String, CodingKey { case type, sid, state, note, rev, chat }
+
+    // В приветствии («hello») комп кладёт в state не строку, а объект. Раньше из-за этого всё приветствие
+    // не разбиралось, и приложение считало, что связи нет, пока на компе что-нибудь не менялось.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        type = try c.decode(String.self, forKey: .type)
+        sid = try? c.decode(String.self, forKey: .sid)
+        state = try? c.decode(String.self, forKey: .state)
+        note = try? c.decode(String.self, forKey: .note)
+        rev = try? c.decode(Int.self, forKey: .rev)
+        chat = try? c.decode(String.self, forKey: .chat)
+    }
+}
+
 struct APIError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
