@@ -120,14 +120,17 @@ export class Room extends DurableObject {
     if (o.quiet) aps["interruption-level"] = "passive";      // тихие часы: в центр уведомлений без звука
     else aps.sound = "default";
     if (Number.isInteger(o.badge) && o.badge >= 0) aps.badge = Math.min(o.badge, 99);   // цифра на значке
-    const payload = JSON.stringify({ aps, chat });
+    const enc = typeof o.enc === "string" && o.enc.length <= 2500 ? o.enc : "";   // шифр названия и текста — читает только телефон
+    if (enc) aps["mutable-content"] = 1;
+    const payload = JSON.stringify({ aps, chat, enc: enc || undefined });
     const jwt = await apnsJwt(env);
     const gone = [], err = [];
     await Promise.all(toks.map(async (tok) => {
       const r = await fetch("https://api.push.apple.com/3/device/" + tok, {
         method: "POST",
         headers: { authorization: "bearer " + jwt, "apns-topic": env.APNS_TOPIC || "ua.pultclaude.app",
-                   "apns-push-type": "alert", "apns-priority": "10", "content-type": "application/json" },
+                   "apns-push-type": "alert", "apns-priority": "10", "content-type": "application/json",
+                   ...(/^[\w-]{1,64}$/.test(chat) ? { "apns-collapse-id": chat } : {}) },   // новое по чату заменяет старое
         body: payload,
       });
       if (r.status === 200) return;

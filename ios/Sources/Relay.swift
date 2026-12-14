@@ -145,6 +145,7 @@ final class RelayConn {
             sk = Curve25519.KeyAgreement.PrivateKey()
             Keychain.set(B64.enc(sk.rawRepresentation), for: "phoneKey")
         }
+        if let pc = B64.dec(pair.k) { PushBox.save(mine: sk, pc: pc) }
     }
 
     // MARK: подключение

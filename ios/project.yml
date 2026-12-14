@@ -17,6 +17,9 @@ targets:
     sources:
       - path: Sources
       - path: Resources
+      - path: Shared
+    dependencies:
+      - target: Notify
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ua.pultclaude.app
@@ -27,6 +30,20 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Config/Pult.entitlements
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1"
+  Notify:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Notify
+        excludes: ["Info.plist", "*.entitlements"]
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ua.pultclaude.app.notify
+        INFOPLIST_FILE: Notify/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Notify/Notify.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
 schemes:
   Pult:
     build:

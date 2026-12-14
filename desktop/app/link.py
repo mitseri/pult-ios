@@ -12,6 +12,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -22,6 +23,10 @@ import urllib.request
 from pathlib import Path
 
 import websockets
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 import e2e
 
@@ -61,6 +66,24 @@ def clean_opts(o):
     if isinstance(tz, int) and -50400 <= tz <= 50400:
         r["tz"] = tz
     return r
+
+
+def readable(text, limit=260):
+    """Ответ Claude -> пара простых строк для экрана блокировки: без разметки, блоков кода и ссылок."""
+    t = re.sub(r"```.*?(```|$)", " ", str(text or ""), flags=re.S)
+    t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)                 # [текст](ссылка) -> текст
+    t = re.sub(r"(?m)^\s*([A-Za-z]:\\.*|#{1,6}\s*|>\s*|\|.*\|)", "", t)  # пути, заголовки, цитаты, таблицы
+    t = re.sub(r"(?m)^\s*[-*]\s+", "• ", t)
+    t = re.sub(r"\*\*|__|`", "", t)
+    t = " ".join(t.split())
+    return t if len(t) <= limit else t[:limit].rsplit(" ", 1)[0] + "…"
+
+
+def push_seal(static, peer_pk, obj):
+    key = HKDF(hashes.SHA256(), 32, b"", b"pult/push1").derive(
+        static.exchange(X25519PublicKey.from_public_bytes(e2e.b64d(peer_pk))))
+    nonce = os.urandom(12)
+    return e2e.b64e(nonce + ChaCha20Poly1305(key).encrypt(nonce, json.dumps(obj, ensure_ascii=False).encode(), None))
 
 
 def in_quiet(o):
@@ -435,17 +458,14 @@ class Link:
             if self.turn.get(sid, 0) != turn:
                 return
         template = {"done": "Готово — ответ ждёт тебя", "error": "Ошибка", "choice": "Ждёт твоего решения"}[kind]
-        groups = {}
+        sub = {"done": "Готово", "error": "Ошибка", "choice": "Ждёт решения"}[kind]
         for d in devs:
             o = d.get("opts") or {}
             if o.get(kind) is False:
                 continue
-            show = bool(o.get("preview", False))     # по умолчанию через релей и Apple идёт только «Готово», без названия и текста
-            body = (plain or template) if show else template
-            quiet = in_quiet(o)
-            groups.setdefault((title if show else "Пульт", body, quiet), []).append(d["push"])
-        for (ttl, body, quiet), toks in groups.items():
-            await self.push(toks, ttl, body, chat.get("id", ""), cat, quiet, badge)
+            # открытым текстом через релей и Apple идёт только «Готово»; название и ответ — шифром для этого телефона
+            enc = self.sealed(d, title, sub, plain) if o.get("preview", True) else ""
+            await self.push([d["push"]], "Пульт", template, chat.get("id", ""), cat, in_quiet(o), badge, enc)
 
     async def chat_list(self):
         try:
@@ -454,8 +474,14 @@ class Link:
         except Exception:
             return None
 
-    async def push(self, toks, title, body, chat, cat, quiet, badge):
+    def sealed(self, dev, title, sub, text):
+        """Название и текст уведомления, прочитать которые может только этот телефон (ios/Shared/PushBox.swift)."""
+        return push_seal(self.sk, dev["pk"], {"t": title[:80], "s": sub, "b": readable(text)})
+
+    async def push(self, toks, title, body, chat, cat, quiet, badge, enc=""):
         o = {"t": "push", "tok": toks, "title": title, "body": body[:200], "chat": chat, "cat": cat, "quiet": quiet}
+        if enc:
+            o["enc"] = enc
         if badge is not None:                       # цифра на значке приложения
             o["badge"] = badge
         await self.ws.send(json.dumps(o, ensure_ascii=False))
@@ -466,15 +492,10 @@ class Link:
         if not devs or not self.ws:
             return
         badge = waiting(await self.chat_list())
-        groups = {}
         for d in devs:
             o = d.get("opts") or {}
-            show = bool(o.get("preview", False))
-            title = str(ev.get("title") or "Контроль")
-            body = str(ev.get("text") or "") if show else "Открой «Контроль» в Пульте"
-            groups.setdefault((title, body, in_quiet(o)), []).append(d["push"])
-        for (title, body, quiet), toks in groups.items():
-            await self.push(toks, title, body, str(ev.get("chat") or ""), "CHAT", quiet, badge)
+            enc = self.sealed(d, str(ev.get("title") or "Контроль"), "", str(ev.get("text") or "")) if o.get("preview", True) else ""
+            await self.push([d["push"]], "Пульт", "Открой «Контроль» в Пульте", str(ev.get("chat") or ""), "CHAT", in_quiet(o), badge, enc)
 
     def push_result(self, o):
         if o.get("gone"):

@@ -4,5 +4,10 @@
 <dict>
 	<key>aps-environment</key>
 	<string>production</string>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)ua.pultclaude.app</string>
+		<string>$(AppIdentifierPrefix)ua.pultclaude.app.shared</string>
+	</array>
 </dict>
 </plist>
