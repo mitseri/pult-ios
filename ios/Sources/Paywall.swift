@@ -11,7 +11,7 @@ final class Subs {
     static let privacy = URL(string: "https://pult-site.laau-site.workers.dev/privacy.html")!
 
     var product: Product?
-    var active = false
+    var active = UserDefaults.standard.bool(forKey: "subActive")   // с прошлого раза: не ждать App Store на запуске
     var checked = false
     var trialAvailable = true
     var busy = false
@@ -28,12 +28,14 @@ final class Subs {
     }
 
     func refresh() async {
-        if product == nil { product = try? await Product.products(for: [Self.productID]).first }
         var on = false
         for await r in Transaction.currentEntitlements {
             if case .verified(let t) = r, t.productID == Self.productID, t.revocationDate == nil { on = true }
         }
         active = on
+        UserDefaults.standard.set(on, forKey: "subActive")
+        if on { checked = true }        // своя покупка проверяется на телефоне; товар из магазина можно догрузить потом
+        if product == nil { product = try? await Product.products(for: [Self.productID]).first }
         if let sub = product?.subscription { trialAvailable = await sub.isEligibleForIntroOffer }
         checked = true
     }

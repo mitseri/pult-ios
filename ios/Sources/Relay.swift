@@ -128,7 +128,7 @@ final class RelayConn {
     private var ws: URLSessionWebSocketTask?
     private var sess: E2ESession?
     private var connecting: Task<Void, Error>?
-    private var dialing: URLSessionWebSocketTask?   // идёт рукопожатие
+    private var dialing: [URLSessionWebSocketTask] = []   // идут рукопожатия
     private var nextId = 1
     private var lastSeen = Date()               // когда от ретранслятора последний раз что-то пришло
     private var waiters: [Int: CheckedContinuation<(Int, Data), Error>] = [:]
@@ -175,14 +175,70 @@ final class RelayConn {
         return (try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any]) ?? [:]
     }
 
+    private typealias Link = (ws: URLSessionWebSocketTask, sess: E2ESession)
+
+    @MainActor private final class Race {
+        var left = 0
+        var over = false
+    }
+
     private func connect() async throws {
         guard let url = URL(string: "\(pair.u)/v1/ph/\(pair.r)"), let pcKey = B64.dec(pair.k) else {
             throw APIError(message: "Неверный QR")
         }
+        let link = try await fastest(url: url, pcKey: pcKey)
+        dialing.filter { $0 !== link.ws }.forEach { $0.cancel(with: .goingAway, reason: nil) }
+        dialing = []
+        ws = link.ws
+        sess = link.sess
+        Task { await self.readLoop(link.ws) }
+        Task { await self.pingLoop(link.ws) }
+    }
+
+    /// Первая попытка молчит (мобильная сеть после простоя «просыпается» не сразу) — не ждём её,
+    /// а пробуем рядом ещё одну и берём ту, что ответит первой.
+    private func fastest(url: URL, pcKey: Data) async throws -> Link {
+        let race = Race()
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Link, Error>) in
+            @MainActor func attempt() {
+                race.left += 1
+                Task { @MainActor in
+                    do {
+                        let link = try await self.handshake(url: url, pcKey: pcKey)
+                        if race.over {
+                            link.ws.cancel(with: .goingAway, reason: nil)
+                        } else {
+                            race.over = true
+                            cont.resume(returning: link)
+                        }
+                    } catch {
+                        race.left -= 1
+                        if race.left == 0, !race.over {
+                            race.over = true
+                            cont.resume(throwing: error)
+                        }
+                    }
+                }
+            }
+            attempt()
+            // При привязке по QR код одноразовый — тут только одна попытка.
+            if otp == nil {
+                Task { @MainActor in
+                    for wait in [1.5, 2.5] {
+                        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                        if race.over { return }
+                        attempt()
+                    }
+                }
+            }
+        }
+    }
+
+    private func handshake(url: URL, pcKey: Data) async throws -> Link {
         let ws = URLSession.shared.webSocketTask(with: url)
         ws.maximumMessageSize = 4 << 20
         ws.resume()
-        dialing = ws
+        dialing.append(ws)
         // Рукопожатие не должно висеть: без этого «Подключаюсь…» могло тянуться минутами и держало все запросы.
         let watchdog = Task {
             try await Task.sleep(nanoseconds: 10_000_000_000)
@@ -190,15 +246,15 @@ final class RelayConn {
         }
         defer { watchdog.cancel() }
         do {
-            let hello = try await recvJSON(ws)
-            guard hello["t"] as? String == "hello" else { throw APIError(message: "Ретранслятор не ответил") }
-            if hello["pc"] as? Bool != true { throw APIError(message: "Компьютер «\(pair.n)» \(Self.pcAway)") }
-
             let eph = Curve25519.KeyAgreement.PrivateKey()
             let n = Data((0..<16).map { _ in UInt8.random(in: 0...255) })
             let hi: [String: Any] = ["t": "hi", "v": 1, "pk": B64.enc(sk.publicKey.rawRepresentation),
                                      "e": B64.enc(eph.publicKey.rawRepresentation), "n": B64.enc(n)]
+            // Своё приветствие шлём сразу, не дожидаясь ретранслятора: на один круг по сети меньше.
             try await ws.send(.string(String(decoding: try JSONSerialization.data(withJSONObject: hi), as: UTF8.self)))
+            let hello = try await recvJSON(ws)
+            guard hello["t"] as? String == "hello" else { throw APIError(message: "Ретранслятор не ответил") }
+            if hello["pc"] as? Bool != true { throw APIError(message: "Компьютер «\(pair.n)» \(Self.pcAway)") }
             let back = try await recvJSON(ws)
             guard back["t"] as? String == "hi", let pe = (back["e"] as? String).flatMap(B64.dec), pe.count == 32,
                   let pn = (back["n"] as? String).flatMap(B64.dec), pn.count == 16 else { throw APIError(message: "Компьютер не ответил") }
@@ -211,10 +267,7 @@ final class RelayConn {
                 guard r["ok"] as? Bool == true else { throw APIError(message: r["error"] as? String ?? "Компьютер не принял QR") }
                 otp = nil
             }
-            self.ws = ws
-            self.sess = s
-            Task { await self.readLoop(ws) }
-            Task { await self.pingLoop(ws) }
+            return (ws, s)
         } catch {
             ws.cancel(with: .goingAway, reason: nil)
             throw error
@@ -281,8 +334,11 @@ final class RelayConn {
     func drop(_ error: Error = APIError(message: "Связь прервалась")) {
         ws?.cancel(with: .goingAway, reason: nil)
         // Недоделанное рукопожатие (начато до того, как телефон уснул) тоже бросаем, чтобы не ждать его.
-        if dialing !== ws { dialing?.cancel(with: .goingAway, reason: nil); connecting = nil }
-        dialing = nil
+        if !dialing.isEmpty {
+            dialing.forEach { $0.cancel(with: .goingAway, reason: nil) }
+            dialing = []
+            connecting = nil
+        }
         ws = nil
         sess = nil
         parts = [:]
