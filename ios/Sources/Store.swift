@@ -227,6 +227,7 @@ final class Store {
 
     /// Вышли ненадолго — связь та же, только проверяем, жива ли. Надолго — сразу подключаемся заново.
     func foreground() {
+        api.relay?.activeAt = Date()
         idle?.cancel()
         idle = nil
         endBackgroundTask()

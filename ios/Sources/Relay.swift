@@ -131,6 +131,11 @@ final class RelayConn {
     private var dialing: [URLSessionWebSocketTask] = []   // идут рукопожатия
     private var nextId = 1
     private var lastSeen = Date()               // когда от ретранслятора последний раз что-то пришло
+    // Замер подключения: уходит на ПК строкой в его журнал (только цифры, без содержимого).
+    var activeAt = Date()                       // когда приложение открыли или вернулись в него
+    private var fails = 0                       // неудачных подключений подряд
+    private var attempts = 0
+    private var helloMs = 0
     private var waiters: [Int: CheckedContinuation<(Int, Data), Error>] = [:]
     private var parts: [Int: [Int: String]] = [:]
     private var streams: [Int: AsyncThrowingStream<String, Error>.Continuation] = [:]
@@ -187,13 +192,28 @@ final class RelayConn {
         guard let url = URL(string: "\(pair.u)/v1/ph/\(pair.r)"), let pcKey = B64.dec(pair.k) else {
             throw APIError(message: "Неверный QR")
         }
-        let link = try await fastest(url: url, pcKey: pcKey)
+        let started = Date()
+        attempts = 0
+        let link: Link
+        do { link = try await fastest(url: url, pcKey: pcKey) } catch { fails += 1; throw error }
         dialing.filter { $0 !== link.ws }.forEach { $0.cancel(with: .goingAway, reason: nil) }
         dialing = []
         ws = link.ws
         sess = link.sess
         Task { await self.readLoop(link.ws) }
         Task { await self.pingLoop(link.ws) }
+        report(total: started)
+    }
+
+    /// Старая программа на ПК просто запишет эту строку в журнал и ответит «нет такого» — ответ никто не ждёт.
+    private func report(total started: Date) {
+        let ms = { (d: Date) in Int(Date().timeIntervalSince(d) * 1000) }
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        let path = "/link/stat?b=\(build)&ms=\(ms(started))&hello=\(helloMs)&try=\(attempts)&fail=\(fails)&open=\(ms(activeAt))"
+        fails = 0
+        let id = nextId
+        nextId += 1
+        Task { try? await self.send(["id": id, "m": "POST", "p": path]) }
     }
 
     /// Первая попытка молчит (мобильная сеть после простоя «просыпается» не сразу) — не ждём её,
@@ -203,6 +223,7 @@ final class RelayConn {
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Link, Error>) in
             @MainActor func attempt() {
                 race.left += 1
+                self.attempts += 1
                 Task { @MainActor in
                     do {
                         let link = try await self.handshake(url: url, pcKey: pcKey)
@@ -238,6 +259,7 @@ final class RelayConn {
     private func handshake(url: URL, pcKey: Data) async throws -> Link {
         let ws = URLSession.shared.webSocketTask(with: url)
         ws.maximumMessageSize = 4 << 20
+        let began = Date()
         ws.resume()
         dialing.append(ws)
         // Рукопожатие не должно висеть: без этого «Подключаюсь…» могло тянуться минутами и держало все запросы.
@@ -254,6 +276,7 @@ final class RelayConn {
             // Своё приветствие шлём сразу, не дожидаясь ретранслятора: на один круг по сети меньше.
             try await ws.send(.string(String(decoding: try JSONSerialization.data(withJSONObject: hi), as: UTF8.self)))
             let hello = try await recvJSON(ws)
+            let answered = Int(Date().timeIntervalSince(began) * 1000)
             guard hello["t"] as? String == "hello" else { throw APIError(message: "Ретранслятор не ответил") }
             if hello["pc"] as? Bool != true { throw APIError(message: "Компьютер «\(pair.n)» \(Self.pcAway)") }
             let back = try await recvJSON(ws)
@@ -268,6 +291,7 @@ final class RelayConn {
                 guard r["ok"] as? Bool == true else { throw APIError(message: r["error"] as? String ?? "Компьютер не принял QR") }
                 otp = nil
             }
+            helloMs = answered
             return (ws, s)
         } catch {
             ws.cancel(with: .goingAway, reason: nil)
