@@ -93,34 +93,79 @@ struct ChatPhoto: View {
     }
 }
 
-/// Фото на весь экран: увеличение пальцами, «Поделиться».
-private struct PhotoFull: View {
+/// Фото на весь экран: увеличение пальцами и двойным касанием, «Поделиться».
+struct PhotoFull: View {
     let image: UIImage
     @Environment(\.dismiss) private var dismiss
-    @State private var zoom: CGFloat = 1
-    @GestureState private var pinch: CGFloat = 1
 
     var body: some View {
-        GeometryReader { g in
-            ScrollView([.horizontal, .vertical], showsIndicators: false) {
-                Image(uiImage: image).resizable().scaledToFit()
-                    .frame(width: g.size.width * max(1, zoom * pinch), height: g.size.height * max(1, zoom * pinch))
-            }
-            .gesture(MagnificationGesture()
-                .updating($pinch) { v, s, _ in s = v }
-                .onEnded { zoom = min(5, max(1, zoom * $0)) })
-            .onTapGesture(count: 2) { withAnimation(.snappy) { zoom = zoom > 1 ? 1 : 2.5 } }
-        }
-        .background(Color.black.ignoresSafeArea())
-        .overlay(alignment: .top) {
-            HStack {
-                Button { dismiss() } label: { Image(systemName: "xmark").padding(12) }
-                Spacer()
-                ShareLink(item: Image(uiImage: image), preview: SharePreview("Фото", image: Image(uiImage: image))) {
-                    Image(systemName: "square.and.arrow.up").padding(12)
+        ZoomImage(image: image)
+            .ignoresSafeArea()
+            .background(Color.black.ignoresSafeArea())
+            .overlay(alignment: .top) {
+                HStack {
+                    Button { dismiss() } label: { Image(systemName: "xmark").padding(12).background(Circle().fill(.black.opacity(0.5))) }
+                        .accessibilityLabel("Закрыть")
+                    Spacer()
+                    ShareLink(item: Image(uiImage: image), preview: SharePreview("Фото", image: Image(uiImage: image))) {
+                        Image(systemName: "square.and.arrow.up").padding(12).background(Circle().fill(.black.opacity(0.5)))
+                    }
                 }
+                .font(.title3.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 12)
             }
-            .font(.title3.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 8)
+    }
+}
+
+/// Родное увеличение iOS (UIScrollView): тянется за пальцами, двигается одним пальцем.
+private struct ZoomImage: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> ZoomScroll { ZoomScroll(image: image) }
+    func updateUIView(_ view: ZoomScroll, context: Context) {}
+}
+
+private final class ZoomScroll: UIScrollView, UIScrollViewDelegate {
+    private let picture: UIImageView
+    private var laid = CGSize.zero
+
+    init(image: UIImage) {
+        picture = UIImageView(image: image)
+        super.init(frame: .zero)
+        delegate = self
+        maximumZoomScale = 8
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        addSubview(picture)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(double))
+        tap.numberOfTapsRequired = 2
+        addGestureRecognizer(tap)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let size = picture.image?.size ?? .zero
+        if bounds.size != laid, size.width > 0, size.height > 0, bounds.width > 0 {
+            laid = bounds.size
+            zoomScale = 1
+            let k = min(bounds.width / size.width, bounds.height / size.height)
+            picture.frame = CGRect(x: 0, y: 0, width: size.width * k, height: size.height * k)
+            contentSize = picture.frame.size
         }
+        let x = max(0, (bounds.width - contentSize.width) / 2)
+        let y = max(0, (bounds.height - contentSize.height) / 2)
+        contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { setNeedsLayout() }
+
+    @objc private func double(_ g: UITapGestureRecognizer) {
+        if zoomScale > 1 { setZoomScale(1, animated: true); return }
+        let p = g.location(in: picture)
+        let w = bounds.width / 3, h = bounds.height / 3
+        zoom(to: CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h), animated: true)
     }
 }

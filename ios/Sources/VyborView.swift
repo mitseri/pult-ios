@@ -49,8 +49,10 @@ struct VyborView: View {
     @State private var loaded = false
     @State private var saveTask: Task<Void, Never>?
     @State private var sent = false
+    @FocusState private var focus: String?     // поле, где печатают: держим его над клавиатурой
 
     var body: some View {
+        ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     if !page.intro.isEmpty {
@@ -59,11 +61,17 @@ struct VyborView: View {
                     ForEach(Array(page.questions.enumerated()), id: \.1.id) { qi, q in question(q, qi) }
                     VStack(alignment: .leading, spacing: 6) {
                         Text("КОММЕНТАРИЙ").font(.caption2.weight(.bold).monospaced()).foregroundStyle(Color.pDim)
-                        field("Комментарий ко всему…", $comment, lines: 2...6)
+                        field("comment", "Комментарий ко всему…", $comment, lines: 2...6)
                     }
                 }
                 .padding(16)
             }
+            .scrollDismissesKeyboard(.interactively)
+            // Клавиатура открылась или текст вырос на строку — поле остаётся на виду.
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in follow(proxy) }
+            .onChange(of: comment) { follow(proxy) }
+            .onChange(of: edits) { follow(proxy) }
+            .onChange(of: own) { follow(proxy) }
             .background { GlassBackdrop(animated: false) }
             .navigationTitle(page.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -80,16 +88,14 @@ struct VyborView: View {
             .onChange(of: own) { soon() }
             .onChange(of: comment) { soon() }
             .fullScreenCover(item: Binding(get: { zoom.map(Zoomed.init) }, set: { zoom = $0?.image })) { z in
-                ZStack(alignment: .topTrailing) {
-                    Color.black.ignoresSafeArea()
-                    Image(uiImage: z.image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Button { zoom = nil } label: {
-                        Image(systemName: "xmark").font(.title3.weight(.bold)).foregroundStyle(.white)
-                            .padding(12).background(Circle().fill(.white.opacity(0.15)))
-                    }
-                    .padding()
-                }
+                PhotoFull(image: z.image)
             }
+        }
+    }
+
+    private func follow(_ proxy: ScrollViewProxy) {
+        guard let focus else { return }
+        DispatchQueue.main.async { withAnimation(.snappy) { proxy.scrollTo(focus, anchor: .bottom) } }
     }
 
     private func question(_ q: VyPage.Q, _ qi: Int) -> some View {
@@ -97,7 +103,7 @@ struct VyborView: View {
             if !q.q.isEmpty { Text(q.q).font(.headline).foregroundStyle(Color.pText) }
             Text(q.multi ? "МОЖНО НЕСКОЛЬКО" : "ОДИН ВАРИАНТ").font(.caption2.weight(.bold).monospaced()).foregroundStyle(Color.pDim)
             ForEach(Array(q.options.enumerated()), id: \.1.id) { oi, o in option(q, o, qi, oi) }
-            field("Свой вариант…", Binding(get: { own[q.id] ?? "" }, set: { own[q.id] = $0 }))
+            field("own/" + q.id, "Свой вариант…", Binding(get: { own[q.id] ?? "" }, set: { own[q.id] = $0 }))
         }
     }
 
@@ -133,18 +139,20 @@ struct VyborView: View {
                 .task { await image(qi, oi) }
             }
             if on || !(edits[key] ?? "").isEmpty {
-                field("Поправить этот вариант…", Binding(get: { edits[key] ?? "" }, set: { edits[key] = $0 }))
+                field("edit/" + key, "Поправить этот вариант…", Binding(get: { edits[key] ?? "" }, set: { edits[key] = $0 }))
             }
         }
         .padding(14)
         .pGlass(18, tint: on ? .pBlue.opacity(0.45) : nil)
     }
 
-    private func field(_ hint: String, _ b: Binding<String>, lines: ClosedRange<Int> = 1...4) -> some View {
+    private func field(_ key: String, _ hint: String, _ b: Binding<String>, lines: ClosedRange<Int> = 1...4) -> some View {
         TextField(hint, text: b, axis: .vertical).lineLimit(lines)
             .padding(.horizontal, 12).padding(.vertical, 9)
             .foregroundStyle(Color.pText)
             .pGlass(12)
+            .focused($focus, equals: key)
+            .id(key)
     }
 
     private func toggle(_ q: VyPage.Q, _ o: VyPage.Opt) {
