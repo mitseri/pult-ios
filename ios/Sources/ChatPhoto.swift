@@ -135,7 +135,7 @@ struct PhotoFull: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
             .offset(y: drag)
-            .background(Color.black.opacity(1 - min(abs(drag) / 400, 0.7)).ignoresSafeArea())
+            .background(Color.black.opacity(1 - min(Double(abs(drag)) / 400, 0.7)).ignoresSafeArea())
             .presentationBackground(.clear)
             .overlay(alignment: .top) {
                 HStack {
