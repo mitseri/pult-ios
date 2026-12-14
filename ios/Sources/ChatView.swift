@@ -67,6 +67,7 @@ struct ChatView: View {
                     FeedList(feed: feed, working: status == .working,
                              onPick: { pick in Task { await send(pick) } }, onVybor: { vybor = $0 })
                         .equatable()
+                        .environment(\.chatID, chatID)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: feed.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
@@ -557,6 +558,7 @@ struct MessageView: View {
                             }
                     }
                 }
+                ForEach(ChatPhoto.paths(in: parsed.text), id: \.self) { ChatPhoto(path: $0) }
                 if let v = vy.ref {
                     Button { onVybor(v) } label: {
                         HStack(spacing: 10) {

@@ -6,6 +6,7 @@
 import access
 import gzip
 import hashlib
+import io
 import json
 import queue
 import sys
@@ -100,21 +101,25 @@ def feed(q):
     head = c.execute("SELECT id, title, project, pin, archive, sessions, msgs, last_at, ctx, state, note FROM chats WHERE id=?", (chat,)).fetchone()
     if not head:
         raise ValueError("нет такого чата")
-    sql = "SELECT m.id, s.seq, m.key, m.who, m.text, m.at, m.mid, m.n FROM messages m JOIN sessions s ON s.sid=m.sid WHERE s.chat_id=?"
+    # Порядок по времени: после переезда чата в старую сессию ещё могут дописать, и по номеру сессии
+    # такие сообщения встали бы выше новых. t не убывает внутри сессии, чтобы её строки не менялись местами.
+    sql = ("SELECT * FROM (SELECT m.id, s.seq, m.key, m.who, m.text, m.at, m.mid, m.n, "
+           "CAST(max(m.at) OVER (PARTITION BY m.sid ORDER BY m.id) * 1000 AS INTEGER) AS t "
+           "FROM messages m JOIN sessions s ON s.sid=m.sid WHERE s.chat_id=?)")
     args = [chat]
     if before:
-        sql += " AND (s.seq, m.id) < (?, ?)"
+        sql += " WHERE (t, id) < (?, ?)"
         args += before
     if after:           # дочитка: всё начиная с последней известной строки (блок действий мог дорасти)
-        rows = c.execute(sql + " AND (s.seq, m.id) >= (?, ?) ORDER BY s.seq, m.id LIMIT ?", args + after + [PAGE_MAX * 5]).fetchall()
+        rows = c.execute(sql + " WHERE (t, id) >= (?, ?) ORDER BY t, id LIMIT ?", args + after + [PAGE_MAX * 5]).fetchall()
         older = None
     else:
-        rows = c.execute(sql + " ORDER BY s.seq DESC, m.id DESC LIMIT ?", args + [n + 1]).fetchall()
+        rows = c.execute(sql + " ORDER BY t DESC, id DESC LIMIT ?", args + [n + 1]).fetchall()
         older = len(rows) > n
         rows = rows[:n][::-1]
     items = []
     for r in rows:
-        x = {"k": f"{r['seq']}.{r['id']}", "who": r["who"], "at": r["at"], "seq": r["seq"]}
+        x = {"k": f"{r['t']}.{r['id']}", "who": r["who"], "at": r["at"], "seq": r["seq"]}
         if r["who"] == "tool":
             x.update(items=json.loads(r["text"]), count=r["n"])
         else:
@@ -324,7 +329,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/media":
                 f, ctype, size = extra.media(con(), q)
-                src = open(f, "rb")
+                if q.get("s") and ctype.startswith("image/"):       # телефону хватит лёгкой копии
+                    body, ctype = actions._small(str(f), f.stat().st_mtime_ns, ctype)
+                    src, size = io.BytesIO(body), len(body)
+                else:
+                    src = open(f, "rb")
             else:
                 f = files.dl_path(q.get("p", ""))       # только разрешённые папки, без ключей и паролей
                 ctype, size = "application/octet-stream", f.stat().st_size
