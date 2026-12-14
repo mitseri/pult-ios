@@ -71,6 +71,7 @@ struct ChatView: View {
                         .equatable()
                         .environment(\.chatID, chatID)
                 }
+                .defaultScrollAnchor(.bottom)                  // чат открывается с последних сообщений
                 .scrollDismissesKeyboard(.interactively)
                 // Ниже есть сообщения — маленькая кнопка «в самый низ».
                 .overlay(alignment: .bottomTrailing) {
@@ -89,7 +90,15 @@ struct ChatView: View {
                         .transition(.opacity)
                     }
                 }
-                .onChange(of: feed.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+                // Новое последнее сообщение — вниз. Не по числу: свежая лента той же длины, что и сохранённая.
+                .task(id: feed.last?.k) {
+                    // Высота длинной ленты уточняется по ходу отрисовки — докручиваем несколько раз.
+                    for ms in [0, 60, 250, 600] {
+                        try? await Task.sleep(for: .milliseconds(ms))
+                        if Task.isCancelled { return }
+                        proxy.scrollTo("end", anchor: .bottom)
+                    }
+                }
                 // Клавиатура открылась или поле выросло — конец чата и строка ввода остаются на виду.
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                     withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
