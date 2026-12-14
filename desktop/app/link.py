@@ -512,7 +512,7 @@ class Link:
             if o.get(kind) is False:
                 continue
             # открытым текстом через релей и Apple идёт только «Готово»; название и ответ — шифром для этого телефона
-            enc = self.sealed(d, title, sub, plain) if o.get("preview", True) else ""
+            enc = self.sealed(d, title, sub, plain if o.get("preview", True) else "")   # название чата видно всегда
             await self.push([d["push"]], "Пульт", template, chat.get("id", ""), cat, in_quiet(o), badge, enc)
 
     async def chat_list(self):
@@ -542,7 +542,8 @@ class Link:
         badge = waiting(await self.chat_list())
         for d in devs:
             o = d.get("opts") or {}
-            enc = self.sealed(d, str(ev.get("title") or "Контроль"), "", str(ev.get("text") or "")) if o.get("preview", True) else ""
+            text = str(ev.get("text") or "") if o.get("preview", True) else ""
+            enc = self.sealed(d, str(ev.get("title") or "Контроль"), "", text)
             await self.push([d["push"]], "Пульт", "Открой «Контроль» в Пульте", str(ev.get("chat") or ""), "CHAT", in_quiet(o), badge, enc)
 
     def push_result(self, o):

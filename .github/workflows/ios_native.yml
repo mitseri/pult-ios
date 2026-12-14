@@ -110,7 +110,13 @@ jobs:
             archive 2>&1 | tail -n 60
           test -d $RUNNER_TEMP/App.xcarchive
           # Без подписи архив теряет entitlements (push). Подписываем временно — экспорт переподпишет и сохранит их.
-          codesign -f -s - --entitlements Config/Pult.entitlements $RUNNER_TEMP/App.xcarchive/Products/Applications/App.app
+          # $(AppIdentifierPrefix) codesign сам не раскрывает; расширению уведомлений нужна своя подпись, иначе ему не виден ключ.
+          APP=$RUNNER_TEMP/App.xcarchive/Products/Applications/App.app
+          for f in Config/Pult Notify/Notify; do
+            sed 's/\$(AppIdentifierPrefix)/${{ secrets.APPLE_TEAM_ID }}./g' $f.entitlements > $RUNNER_TEMP/$(basename $f).entitlements
+          done
+          codesign -f -s - --entitlements $RUNNER_TEMP/Notify.entitlements "$APP/PlugIns/Notify.appex"
+          codesign -f -s - --entitlements $RUNNER_TEMP/Pult.entitlements "$APP"
       - name: Export + upload to TestFlight
         if: ${{ inputs.upload == 'true' }}
         run: |
@@ -136,5 +142,8 @@ jobs:
           export_it $RUNNER_TEMP/check.plist $RUNNER_TEMP/check
           unzip -q $RUNNER_TEMP/check/*.ipa -d $RUNNER_TEMP/ipa
           codesign -d --entitlements - --xml $RUNNER_TEMP/ipa/Payload/App.app | grep -q aps-environment || { echo "error: нет разрешения на push"; exit 1; }
+          for b in App.app App.app/PlugIns/Notify.appex; do
+            codesign -d --entitlements - --xml $RUNNER_TEMP/ipa/Payload/$b | grep -q ua.pultclaude.app.shared || { echo "error: $b без общей связки ключей"; exit 1; }
+          done
           echo "push entitlement OK"
           export_it $RUNNER_TEMP/export.plist $RUNNER_TEMP/up
