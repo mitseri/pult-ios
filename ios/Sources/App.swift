@@ -50,6 +50,7 @@ struct PultApp: App {
                     // подписка обязательна; в тестовой сборке пускаем, пока App Store не отдаёт товар
                     if !CommandLine.arguments.contains("-paywall") && (store.demo || subs.active || (Subs.testBuild && subs.checked && subs.product == nil)) {
                         ChatListView()
+                            .modifier(OfflineCover())
                             .alert("Подключи компьютер", isPresented: $store.askPC) {
                                 Button("Подключить") { store.logout() }
                                 Button("Скачать программу") { UIApplication.shared.open(URL(string: "https://pult-site.laau-site.workers.dev/download")!) }

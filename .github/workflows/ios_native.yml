@@ -62,6 +62,8 @@ jobs:
           shot 33_ideas -demo -tiles -dark -ideas
           shot 37_search -demo -tiles -dark -search
           shot 38_settings -demo -tiles -dark -settings
+          shot 39_offline -demo -tiles -dark -offline
+          shot 40_offline_light -demo -tiles -offline
           shot 34_files -demo -tiles -dark -files
           shot 35_system -demo -tiles -dark -pc -pcsys
           shot 36_system_light -demo -tiles -pc -pcsys
