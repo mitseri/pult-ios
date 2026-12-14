@@ -25,7 +25,8 @@ private struct GlassBG<S: InsettableShape>: ViewModifier {
     let tint: Color?
     let interactive: Bool
 
-    func body(content: Content) -> some View {
+    func body(content inner: Content) -> some View {
+        let content = inner.contentShape(shape)     // кнопка нажимается всей плашкой, а не только по тексту
         if #available(iOS 26.0, *) {
             content.glassEffect(Glass.regular.tint(tint?.opacity(0.22)).interactive(interactive), in: shape)
         } else {
