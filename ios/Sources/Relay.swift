@@ -249,24 +249,23 @@ final class RelayConn {
                 }
             }
             attempt()
-            // Общий предел: если система не вернула ответ даже после отмены сокета, иначе «нет связи» висит до перезапуска.
+            // Молчит — каждые 2 с пробуем ещё, уже новым соединением; берём ту попытку, что ответит первой.
+            // Через 10 с сдаёмся в любом случае: зависшая попытка не должна держать «нет связи» до перезапуска.
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 14_000_000_000)
-                if race.over { return }
+                for n in 1...5 {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    if race.over { return }
+                    // При привязке по QR код одноразовый — тут только одна попытка.
+                    if n < 5, self.otp == nil {
+                        self.web.finishTasksAndInvalidate()
+                        self.web = URLSession(configuration: .default)
+                        attempt()
+                    }
+                }
                 race.over = true
                 self.dialing.forEach { $0.cancel(with: .goingAway, reason: nil) }
                 self.dialing = []
                 cont.resume(throwing: APIError(message: "Компьютер не ответил"))
-            }
-            // При привязке по QR код одноразовый — тут только одна попытка.
-            if otp == nil {
-                Task { @MainActor in
-                    for wait in [1.5, 2.5] {
-                        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                        if race.over { return }
-                        attempt()
-                    }
-                }
             }
         }
     }
