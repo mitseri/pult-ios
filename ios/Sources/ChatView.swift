@@ -19,6 +19,7 @@ struct ChatView: View {
     @State private var locked = false
     @GestureState private var holding = false
     @State private var vybor: VyborRef?
+    @State private var below = false      // конец ленты ушёл за экран
     @State private var skill: Skill?
     @State private var showSkills = false
     @State private var showRules = false
@@ -65,11 +66,29 @@ struct ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     FeedList(feed: feed, working: status == .working,
-                             onPick: { pick in Task { await send(pick) } }, onVybor: { vybor = $0 })
+                             onPick: { pick in Task { await send(pick) } }, onVybor: { vybor = $0 },
+                             onEnd: { seen in withAnimation(.snappy) { below = !seen } })
                         .equatable()
                         .environment(\.chatID, chatID)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                // Ниже есть сообщения — маленькая кнопка «в самый низ».
+                .overlay(alignment: .bottomTrailing) {
+                    if below {
+                        Button { withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) } } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Color.pText)
+                                .frame(width: 38, height: 38)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .overlay(Circle().stroke(Color.pLine, lineWidth: 1))
+                                .contentShape(Circle())
+                        }
+                        .accessibilityLabel("В самый низ")
+                        .padding(.trailing, 14).padding(.bottom, 10)
+                        .transition(.opacity)
+                    }
+                }
                 .onChange(of: feed.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
                 // Клавиатура открылась или поле выросло — конец чата и строка ввода остаются на виду.
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
@@ -698,6 +717,7 @@ private struct FeedList: View, Equatable {
     let working: Bool
     let onPick: (String) -> Void
     let onVybor: (VyborRef) -> Void
+    let onEnd: (Bool) -> Void
 
     static func == (a: FeedList, b: FeedList) -> Bool { a.working == b.working && a.feed == b.feed }
 
@@ -712,6 +732,8 @@ private struct FeedList: View, Equatable {
                 .foregroundStyle(Color.pMint).padding(.horizontal, 14)
             }
             Color.clear.frame(height: 1).id("end")
+                .onAppear { onEnd(true) }
+                .onDisappear { onEnd(false) }
         }
         .padding(.vertical, 12)
     }
