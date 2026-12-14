@@ -40,6 +40,7 @@ struct ChatListView: View {
                     }
                 }
                 .padding(.bottom, 20)
+                .background(SideSwipe { step in swipeMode(step) })
             }
             .background { GlassBackdrop() }
             .refreshable { await store.loadChats() }
@@ -161,6 +162,13 @@ struct ChatListView: View {
         var f = favs
         if f.contains(id) { f.remove(id) } else { f.insert(id) }
         favRaw = f.sorted().joined(separator: ",")
+    }
+
+    private func swipeMode(_ step: Int) {
+        guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let all = ["projects", "mine", "all"]
+        let i = (all.firstIndex(of: mode) ?? 0) + step
+        if all.indices.contains(i) { withAnimation(.snappy) { mode = all[i] } }
     }
 
     private var modePicker: some View {
@@ -604,4 +612,48 @@ func ago(_ t: Double?) -> String {
     if Calendar.current.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
     if Calendar.current.isDateInYesterday(d) { return "вчера" }
     return d.formatted(.dateTime.day().month(.abbreviated))
+}
+
+/// Свайп влево/вправо по списку. UIKit-жест начинается только на горизонтальном движении:
+/// прокрутке не мешает, а начавшись, отменяет нажатие на строку под пальцем.
+private struct SideSwipe: UIViewRepresentable {
+    var on: (Int) -> Void   // +1 — вкладка правее (палец влево), -1 — левее
+
+    func makeCoordinator() -> Coordinator { Coordinator(on: on) }
+    func makeUIView(context: Context) -> Probe {
+        let v = Probe()
+        v.isUserInteractionEnabled = false
+        v.pan.addTarget(context.coordinator, action: #selector(Coordinator.moved(_:)))
+        v.pan.delegate = context.coordinator
+        return v
+    }
+    func updateUIView(_ v: Probe, context: Context) { context.coordinator.on = on }
+    static func dismantleUIView(_ v: Probe, coordinator: Coordinator) { v.pan.view?.removeGestureRecognizer(v.pan) }
+
+    final class Probe: UIView {
+        let pan = UIPanGestureRecognizer()
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var s = superview
+            while let v = s, !(v is UIScrollView) { s = v.superview }
+            s?.addGestureRecognizer(pan)
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var on: (Int) -> Void
+        init(on: @escaping (Int) -> Void) { self.on = on }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let p = g as? UIPanGestureRecognizer else { return true }
+            let v = p.velocity(in: p.view)
+            return abs(v.x) > abs(v.y) * 1.5
+        }
+
+        @objc func moved(_ p: UIPanGestureRecognizer) {
+            guard p.state == .ended else { return }
+            let t = p.translation(in: p.view), v = p.velocity(in: p.view)
+            if abs(t.x) > abs(t.y), abs(t.x) > 60 || abs(v.x) > 700 { on(t.x < 0 ? 1 : -1) }
+        }
+    }
 }

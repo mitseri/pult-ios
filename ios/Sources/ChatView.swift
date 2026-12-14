@@ -1,6 +1,24 @@
 import PhotosUI
 import SwiftUI
 
+/// Набранное, но не отправленное: переживает выход из чата и перезапуск приложения.
+enum ChatDrafts {
+    private static let prefix = "draft-"
+    static func load(_ id: String) -> (text: String, files: [String]) {
+        let d = UserDefaults.standard.dictionary(forKey: prefix + id)
+        return (d?["t"] as? String ?? "", d?["f"] as? [String] ?? [])
+    }
+    static func save(_ id: String, _ text: String, _ files: [String]) {
+        if text.isEmpty && files.isEmpty { UserDefaults.standard.removeObject(forKey: prefix + id) }
+        else { UserDefaults.standard.set(["t": text, "f": files], forKey: prefix + id) }
+    }
+    static func clear() {
+        for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix(prefix) {
+            UserDefaults.standard.removeObject(forKey: k)
+        }
+    }
+}
+
 struct ChatView: View {
     @Environment(Store.self) private var store
     let chatID: String
@@ -59,6 +77,8 @@ struct ChatView: View {
         }
         .onDisappear { locked = false; _ = recorder.stop(keep: false); VoicePlayer.shared.stop() }
         .onChange(of: photos) { _, items in Task { await attach(items) } }
+        .onChange(of: text) { _, t in ChatDrafts.save(chatID, t, attached) }
+        .onChange(of: attached) { _, a in ChatDrafts.save(chatID, text, a) }
     }
 
     private var screen: some View {
@@ -131,6 +151,7 @@ struct ChatView: View {
             }
         }
         .task {
+            if text.isEmpty && attached.isEmpty { (text, attached) = ChatDrafts.load(chatID) }
             if feed.isEmpty, !store.demo, let old: [FeedItem] = DiskCache.load("feed-" + chatID) { feed = old }
             await load()
             await countLater()
@@ -350,6 +371,7 @@ struct ChatView: View {
             } catch {
                 self.error = "Не отправилось: " + error.localizedDescription
                 if choice == nil, text.isEmpty { (text, attached, skill) = saved }   // вернуть текст, чтобы не потерять
+                if choice == nil, ChatDrafts.load(id).text.isEmpty, ChatDrafts.load(id).files.isEmpty { ChatDrafts.save(id, saved.0, saved.1) }   // из чата уже вышли
                 return false
             }
         }
@@ -375,7 +397,10 @@ struct ChatView: View {
             guard let data = try? await it.loadTransferable(type: Data.self) else { continue }
             let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) ?? data
             do {
-                attached.append(try await store.api.upload(jpeg, name: "photo_\(Int(Date().timeIntervalSince1970)).jpg"))
+                let file = try await store.api.upload(jpeg, name: "photo_\(Int(Date().timeIntervalSince1970)).jpg")
+                attached.append(file)
+                var d = ChatDrafts.load(chatID)   // из чата могли уже выйти
+                if !d.files.contains(file) { d.files.append(file); ChatDrafts.save(chatID, d.text, d.files) }
             } catch {
                 self.error = "Фото не загрузилось: " + error.localizedDescription
             }

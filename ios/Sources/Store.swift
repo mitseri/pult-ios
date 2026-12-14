@@ -100,6 +100,7 @@ final class Store {
     }
 
     func logout() {
+        ChatDrafts.clear()
         Keychain.set(nil, for: "deviceKey")
         Keychain.set(nil, for: "relayPair")
         stream?.cancel()
