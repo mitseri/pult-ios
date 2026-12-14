@@ -167,6 +167,8 @@ final class Store {
                         return
                     }
                 }
+                // Остановленный поток не трогает состояние: иначе свёрнутое приложение запускало отсчёт «нет связи»
+                if Task.isCancelled { return }
                 self.online = false
                 try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
                 delay = min(delay * 2, 2)         // компьютер только включился — не ждать лишнего
@@ -185,18 +187,23 @@ final class Store {
     }
 
     private var offlineTimer: Task<Void, Never>?
+    private var shownAt: Date?                   // когда показали экран «Нет связи» — для журнала проблем
 
     private func watchOnline() {
         if online {
             offlineTimer?.cancel()
             offlineTimer = nil
+            if showOffline, let t = shownAt { ProblemLog.add("экран «Нет связи» убрался через \(Int(Date().timeIntervalSince(t))) с") }
             showOffline = false
         } else if offlineTimer == nil {
             offlineTimer = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(6))
                 // Причина неизвестна (мобильный интернет, смена сети) — даём подключиться, не пугаем зря.
                 if self?.pcOffline == false { try? await Task.sleep(for: .seconds(8)) }
-                if !Task.isCancelled { self?.showOffline = true }
+                guard !Task.isCancelled, let self else { return }
+                self.showOffline = true
+                self.shownAt = Date()
+                ProblemLog.add("показан экран «Нет связи»\(self.pcOffline ? " (комп не в сети)" : "")")
             }
         }
     }
@@ -232,13 +239,18 @@ final class Store {
         idle?.cancel()
         idle = nil
         endBackgroundTask()
-        if let t = leftAt, Date().timeIntervalSince(t) > keep { stopStream() }
+        if stream != nil, let t = leftAt, Date().timeIntervalSince(t) > keep { stopStream() }
         leftAt = nil
+        // Время, пока приложение спало, в «нет связи» не считается — отсчёт заново с этой секунды
+        offlineTimer?.cancel()
+        offlineTimer = nil
+        showOffline = false
         if stream == nil {
             start()
         } else {
             api.relay?.check()
         }
+        watchOnline()
         Task { await loadChats() }
     }
 
