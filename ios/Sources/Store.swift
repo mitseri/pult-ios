@@ -12,6 +12,12 @@ final class Store {
     var run: [String: String] = [:]          // sid -> working / queued / waiting_user / error
     var online = false { didSet { watchOnline() } }
     var showOffline = false                  // связи нет дольше нескольких секунд — только тогда говорим об этом
+    var pcOffline = false                    // сервер сам сказал: комп не в сети (иначе неизвестно, где обрыв)
+
+    var offlineTitle: String { pcOffline ? "Компьютер не на связи" : "Нет связи" }
+    var offlineHint: String {
+        pcOffline ? "Проверь, что он включён и «Пульт» запущен." : "Не получается соединиться. Проверь интернет на телефоне."
+    }
     var feedSid: String?                     // чей чат изменился (nil — неизвестно, дочитать любой)
     var feedTick = 0                         // растёт, когда в каком-то чате что-то закончилось — лента дочитывается
     var lastError: String?
@@ -153,6 +159,7 @@ final class Store {
                     }
                 } catch {
                     let m = (error as? APIError)?.message
+                    if !Task.isCancelled { self.pcOffline = m?.hasSuffix(RelayConn.pcAway) == true }
                     if m == "нет доступа" || m == RelayConn.unpaired {
                         self.logout()
                         self.logoutReason = "Компьютер отвязал этот телефон. Подключи заново: отсканируй QR в окне программы «Пульт» на компе."
@@ -186,6 +193,8 @@ final class Store {
         } else if offlineTimer == nil {
             offlineTimer = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(6))
+                // Причина неизвестна (мобильный интернет, смена сети) — даём подключиться, не пугаем зря.
+                if self?.pcOffline == false { try? await Task.sleep(for: .seconds(8)) }
                 if !Task.isCancelled { self?.showOffline = true }
             }
         }

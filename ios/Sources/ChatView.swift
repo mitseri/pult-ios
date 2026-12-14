@@ -98,7 +98,7 @@ struct ChatView: View {
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal).padding(.top, 6)
             } else if store.showOffline && !store.demo {
-                Text("Нет связи с компьютером — переподключаюсь…").font(.footnote).foregroundStyle(Color.pAmber).padding(.horizontal).padding(.top, 6)
+                Text(store.offlineTitle + " — переподключаюсь…").font(.footnote).foregroundStyle(Color.pAmber).padding(.horizontal).padding(.top, 6)
             }
             inputBar.dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }

@@ -24,8 +24,8 @@ struct OfflineCover: ViewModifier {
             Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
             VStack(spacing: 14) {
                 Gyro().frame(width: 200, height: 200).accessibilityHidden(true)
-                Text("Нет связи с компьютером").font(.title3.weight(.bold)).foregroundStyle(Color.pText)
-                Text("Если «Пульт» перезапускается, это займёт несколько секунд. Если нет — проверьте, что компьютер включён и есть интернет.")
+                Text(store.offlineTitle).font(.title3.weight(.bold)).foregroundStyle(Color.pText)
+                Text(store.offlineHint)
                     .font(.subheadline).foregroundStyle(Color.pDim)
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)

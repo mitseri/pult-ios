@@ -120,6 +120,7 @@ final class E2ESession {
 @MainActor
 final class RelayConn {
     static let unpaired = "Телефон отвязан на компьютере."
+    static let pcAway = "не в сети"
 
     let pair: RelayPair
     private var otp: String?
@@ -127,6 +128,7 @@ final class RelayConn {
     private var ws: URLSessionWebSocketTask?
     private var sess: E2ESession?
     private var connecting: Task<Void, Error>?
+    private var dialing: URLSessionWebSocketTask?   // идёт рукопожатие
     private var nextId = 1
     private var lastSeen = Date()               // когда от ретранслятора последний раз что-то пришло
     private var waiters: [Int: CheckedContinuation<(Int, Data), Error>] = [:]
@@ -152,7 +154,7 @@ final class RelayConn {
         if let c = connecting { return try await c.value }
         let t = Task { try await connect() }
         connecting = t
-        defer { connecting = nil }
+        defer { if connecting == t { connecting = nil } }
         try await t.value
     }
 
@@ -180,6 +182,7 @@ final class RelayConn {
         let ws = URLSession.shared.webSocketTask(with: url)
         ws.maximumMessageSize = 4 << 20
         ws.resume()
+        dialing = ws
         // Рукопожатие не должно висеть: без этого «Подключаюсь…» могло тянуться минутами и держало все запросы.
         let watchdog = Task {
             try await Task.sleep(nanoseconds: 10_000_000_000)
@@ -189,7 +192,7 @@ final class RelayConn {
         do {
             let hello = try await recvJSON(ws)
             guard hello["t"] as? String == "hello" else { throw APIError(message: "Ретранслятор не ответил") }
-            if hello["pc"] as? Bool != true { throw APIError(message: "Компьютер «\(pair.n)» не в сети") }
+            if hello["pc"] as? Bool != true { throw APIError(message: "Компьютер «\(pair.n)» \(Self.pcAway)") }
 
             let eph = Curve25519.KeyAgreement.PrivateKey()
             let n = Data((0..<16).map { _ in UInt8.random(in: 0...255) })
@@ -251,7 +254,7 @@ final class RelayConn {
                 dispatch(try s.open(frame))
             }
         } catch {
-            drop(error)
+            if self.ws === ws { drop(error) }        // старое, уже брошенное соединение не должно рвать новое
         }
     }
 
@@ -277,6 +280,9 @@ final class RelayConn {
     /// Связь оборвалась: все ждущие запросы и потоки получают ошибку, следующее обращение подключится заново.
     func drop(_ error: Error = APIError(message: "Связь прервалась")) {
         ws?.cancel(with: .goingAway, reason: nil)
+        // Недоделанное рукопожатие (начато до того, как телефон уснул) тоже бросаем, чтобы не ждать его.
+        if dialing !== ws { dialing?.cancel(with: .goingAway, reason: nil); connecting = nil }
+        dialing = nil
         ws = nil
         sess = nil
         parts = [:]

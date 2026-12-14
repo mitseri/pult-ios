@@ -298,12 +298,14 @@ struct ChatListView: View {
 
 /// Плашка: комп не отвечает.
 struct OfflineBanner: View {
+    @Environment(Store.self) private var store
+
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "wifi.exclamationmark").foregroundStyle(Color.pAmber)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Компьютер не на связи").font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
-                Text("Проверь, что он включён и «Пульт» запущен. Переподключаюсь сам.").font(.caption).foregroundStyle(Color.pDim)
+                Text(store.offlineTitle).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pText)
+                Text(store.offlineHint + " Переподключаюсь сам.").font(.caption).foregroundStyle(Color.pDim)
             }
             Spacer(minLength: 0)
             ProgressView().controlSize(.small).tint(Color.pDim)
