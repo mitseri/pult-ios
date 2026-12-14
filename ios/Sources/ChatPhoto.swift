@@ -93,15 +93,20 @@ struct ChatPhoto: View {
     }
 }
 
-/// Фото на весь экран: увеличение пальцами и двойным касанием, «Поделиться».
+/// Фото на весь экран: увеличение пальцами и двойным касанием, «Поделиться», закрытие свайпом вниз или вверх.
 struct PhotoFull: View {
     let image: UIImage
     @Environment(\.dismiss) private var dismiss
+    @State private var drag: CGFloat = 0
 
     var body: some View {
-        ZoomImage(image: image)
+        ZoomImage(image: image, onDrag: { drag = $0 }, onEnd: { close in
+            if close { dismiss() } else { withAnimation(.spring(duration: 0.3)) { drag = 0 } }
+        })
             .ignoresSafeArea()
-            .background(Color.black.ignoresSafeArea())
+            .offset(y: drag)
+            .background(Color.black.opacity(1 - min(abs(drag) / 400, 0.7)).ignoresSafeArea())
+            .presentationBackground(.clear)
             .overlay(alignment: .top) {
                 HStack {
                     Button { dismiss() } label: { Image(systemName: "xmark").padding(12).background(Circle().fill(.black.opacity(0.5))) }
@@ -119,14 +124,22 @@ struct PhotoFull: View {
 /// Родное увеличение iOS (UIScrollView): тянется за пальцами, двигается одним пальцем.
 private struct ZoomImage: UIViewRepresentable {
     let image: UIImage
+    let onDrag: (CGFloat) -> Void
+    let onEnd: (Bool) -> Void
 
     func makeUIView(context: Context) -> ZoomScroll { ZoomScroll(image: image) }
-    func updateUIView(_ view: ZoomScroll, context: Context) {}
+    func updateUIView(_ view: ZoomScroll, context: Context) {
+        view.onDrag = onDrag
+        view.onEnd = onEnd
+    }
 }
 
 private final class ZoomScroll: UIScrollView, UIScrollViewDelegate {
     private let picture: UIImageView
     private var laid = CGSize.zero
+    private let swipe = UIPanGestureRecognizer()
+    var onDrag: (CGFloat) -> Void = { _ in }
+    var onEnd: (Bool) -> Void = { _ in }
 
     init(image: UIImage) {
         picture = UIImageView(image: image)
@@ -140,6 +153,28 @@ private final class ZoomScroll: UIScrollView, UIScrollViewDelegate {
         let tap = UITapGestureRecognizer(target: self, action: #selector(double))
         tap.numberOfTapsRequired = 2
         addGestureRecognizer(tap)
+        swipe.addTarget(self, action: #selector(swiped))
+        swipe.maximumNumberOfTouches = 1
+        addGestureRecognizer(swipe)
+        panGestureRecognizer.require(toFail: swipe)
+    }
+
+    /// Свайп закрытия — только когда фото не увеличено и палец идёт по вертикали; иначе работает обычная прокрутка.
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === swipe else { return super.gestureRecognizerShouldBegin(g) }
+        let v = swipe.velocity(in: window)
+        return zoomScale <= 1.01 && abs(v.y) > abs(v.x)
+    }
+
+    @objc private func swiped(_ g: UIPanGestureRecognizer) {
+        // Считаем относительно окна: сама картинка в это время едет за пальцем.
+        let y = g.translation(in: window).y
+        switch g.state {
+        case .changed: onDrag(y)
+        case .ended: onEnd(abs(y) > 110 || abs(g.velocity(in: window).y) > 900)
+        case .cancelled, .failed: onEnd(false)
+        default: break
+        }
     }
 
     required init?(coder: NSCoder) { nil }

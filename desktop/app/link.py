@@ -10,10 +10,12 @@
 """
 import asyncio
 import base64
+import itertools
 import json
 import os
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -38,7 +40,8 @@ RELAY = os.environ.get("PULT_RELAY") or "wss://pult-relay.laau-site.workers.dev"
 CORE = os.environ.get("PULT_CORE") or f"127.0.0.1:{PORT}"
 OTP_TTL = 600
 BIG_FILE = 60 * 1024 * 1024
-CHUNK = 600_000          # кусок base64 в одном кадре (предел кадра ретранслятора 1 МиБ)
+CHUNK = 200_000          # кусок base64 в одном кадре (предел кадра ретранслятора 1 МиБ); мельче — быстрее пропускает срочное
+SMALL = 32_000           # ответы меньше этого уходят вперёд больших (фото, лента)
 
 GET_OK = {"/api/chats", "/api/feed", "/api/projects", "/api/vybor", "/api/limits", "/api/search", "/api/prefs",
           "/api/screens", "/api/screen", "/api/media", "/api/vybor/img", "/api/settings", "/api/ls", "/api/oldfile", "/api/rules", "/api/later", "/api/board", "/api/links", "/api/ideas", "/api/pc/info", "/api/pc/junk", "/api/helper", "/api/control"}
@@ -208,6 +211,21 @@ def allowed(m, p):
     return path in (GET_OK if m == "GET" else POST_OK if m == "POST" else ())
 
 
+def drop_stream(r):
+    """Закрыть поток событий, не останавливая связь: простой close() ждёт, пока пульт что-нибудь пришлёт (до 15 с)."""
+    def go():
+        try:
+            r.fp.raw._sock.shutdown(socket.SHUT_RDWR)     # будит нить, которая ждёт чтения
+        except (OSError, AttributeError):
+            pass
+        try:
+            r.close()
+        except Exception:
+            pass
+
+    threading.Thread(target=go, daemon=True).start()
+
+
 # ---------- телефон (одна сессия на sid) ----------
 class Phone:
     def __init__(self, link, sid):
@@ -216,9 +234,11 @@ class Phone:
         self.pk = None
         self.authed = False
         self.streams = []        # открытые потоки событий (закрыть при уходе)
+        self.closed = False
 
     async def send(self, obj):
-        await self.link.out(self.sid, self.sess.seal(obj))
+        big = len(obj.get("raw") or obj.get("j") or "") >= SMALL
+        self.link.put(self.sid, self.sess, obj, big)
 
     async def on_frame(self, frame):
         if self.sess is None:
@@ -241,7 +261,7 @@ class Phone:
         except Exception:
             return await self.link.kick(self.sid)
         msg, e, n = e2e.hello()
-        await self.link.out(self.sid, json.dumps(msg))
+        self.link.put(self.sid, None, json.dumps(msg))
         self.sess = e2e.Session(self.link.sk, pk, e, pe, pn, n, is_pc=True)
         self.pk = hi["pk"]
         dev = self.link.device(self.pk)
@@ -335,6 +355,8 @@ class Phone:
             try:
                 r = core_req("GET", "/api/events?w=" + w, stream=True)
                 self.streams.append(r)
+                if self.closed:                    # телефон ушёл, пока поток открывался
+                    return drop_stream(r)
                 for line in r:
                     if line.startswith(b"data: "):
                         ev = line[6:].decode("utf-8", "replace").strip()
@@ -346,11 +368,9 @@ class Phone:
         threading.Thread(target=run, daemon=True).start()
 
     def close(self):
+        self.closed = True
         for r in self.streams:
-            try:
-                r.close()
-            except Exception:
-                pass
+            drop_stream(r)
 
 
 # ---------- связь с ретранслятором ----------
@@ -380,17 +400,45 @@ class Link:
         self.ws = None
         self.phones = {}
         self.turn = {}          # sid -> сколько раз чат начинал работать
+        self.outbox = asyncio.PriorityQueue()     # кадры телефонам; приём от релея не ждёт отправку
+        self.order = itertools.count()
 
     def device(self, pk):
         return next((d for d in load()["devices"] if d["pk"] == pk), None)
 
-    async def out(self, sid, data):
-        if self.ws:
-            await self.ws.send(json.dumps({"sid": sid, "d": data}))
+    def put(self, sid, sess, obj, big=False):
+        """Кадр в очередь. sess=None — obj уже готовая строка; иначе шифруется перед самой отправкой."""
+        self.outbox.put_nowait((int(big), next(self.order), sid, sess, obj, time.monotonic()))
 
     async def kick(self, sid):
-        if self.ws:
-            await self.ws.send(json.dumps({"t": "kick", "sid": sid}))
+        self.put(sid, None, None)
+
+    async def writer(self, ws):
+        while True:
+            _, _, sid, sess, obj, queued = await self.outbox.get()
+            ph = self.phones.get(sid)
+            if ph is None or (sess is not None and ph.sess is not sess):
+                continue                               # телефон уже ушёл — не занимаем канал
+            if obj is None:
+                frame = {"t": "kick", "sid": sid}
+            else:
+                frame = {"sid": sid, "d": obj if sess is None else sess.seal(obj)}
+            try:
+                t = time.monotonic()
+                await ws.send(json.dumps(frame))
+            except websockets.ConnectionClosed:
+                return
+            took, waited = time.monotonic() - t, t - queued
+            if took > 1 or waited > 1:
+                log(f"[{sid}] медленная отправка: ждала {waited:.1f} с, шла {took:.1f} с")
+
+    async def lag(self):
+        """Пишет в журнал, если что-то остановило всю связь."""
+        while True:
+            t = time.monotonic()
+            await asyncio.sleep(1)
+            if time.monotonic() - t > 2:
+                log(f"связь стояла {time.monotonic() - t - 1:.1f} с")
 
     # ---------- push: чат закончил работу -> уведомление на телефоны ----------
     def watch_runs(self, loop):
@@ -512,18 +560,24 @@ class Link:
         threading.Thread(target=self.watch_runs, args=(asyncio.get_running_loop(),), daemon=True).start()
         url = f"{self.st['relay']}/v1/pc/{self.st['room']}"
         delay = 1
+        lag = asyncio.create_task(self.lag())
         while True:
+            writer = None
             try:
                 async with websockets.connect(url, additional_headers={"X-Pc-Key": self.st["pc_key"]},
                                               max_size=2 ** 21, ping_interval=25) as ws:
                     self.ws, delay = ws, 1
                     log("на связи с ретранслятором")
+                    self.outbox = asyncio.PriorityQueue()
+                    writer = asyncio.create_task(self.writer(ws))
                     async for raw in ws:
                         await self.on_relay(json.loads(raw))
             except Exception as e:
                 log(f"связь оборвалась: {type(e).__name__}: {e}")
             finally:
                 self.ws = None
+                if writer:
+                    writer.cancel()
                 for ph in self.phones.values():
                     ph.close()
                 self.phones.clear()
