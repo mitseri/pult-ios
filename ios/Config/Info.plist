@@ -15,7 +15,7 @@
 	<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key><false/>
 	<key>LSRequiresIPhoneOS</key><true/>
-	<key>NSCameraUsageDescription</key><string>Камера нужна, чтобы сканировать QR-код с экрана компьютера.</string>
+	<key>NSCameraUsageDescription</key><string>Камера нужна, чтобы сканировать QR-код с экрана компьютера и снимать фото в чат.</string>
 	<key>NSMicrophoneUsageDescription</key><string>Микрофон нужен для голосовых сообщений Claude.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Чтобы превратить голосовое в текст.</string>

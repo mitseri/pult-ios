@@ -1,4 +1,5 @@
 import PhotosUI
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// Набранное, но не отправленное: переживает выход из чата и перезапуск приложения.
@@ -25,6 +26,9 @@ struct ChatView: View {
     @State private var feed: [FeedItem] = []
     @State private var text = ""
     @State private var photos: [PhotosPickerItem] = []
+    @State private var showGallery = false
+    @State private var showCamera = false
+    @State private var showFiles = false
     @State private var attached: [String] = []        // пути файлов на компе
     @State private var uploading = 0
     @State private var sending = false
@@ -78,6 +82,24 @@ struct ChatView: View {
         }
         .onDisappear { locked = false; _ = recorder.stop(keep: false); VoicePlayer.shared.stop() }
         .onChange(of: photos) { _, items in Task { await attach(items) } }
+        .photosPicker(isPresented: $showGallery, selection: $photos, maxSelectionCount: 5, matching: .images)
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { img in
+                if let jpeg = img.jpegData(compressionQuality: 0.85) { Task { await attachData(jpeg, name: "photo_\(Int(Date().timeIntervalSince1970)).jpg") } }
+            }
+            .ignoresSafeArea()
+        }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
+            guard case .success(let urls) = r else { return }
+            Task {
+                for u in urls {
+                    let ok = u.startAccessingSecurityScopedResource()
+                    defer { if ok { u.stopAccessingSecurityScopedResource() } }
+                    guard let data = try? Data(contentsOf: u) else { self.error = "Не удалось прочитать файл"; continue }
+                    await attachData(data, name: u.lastPathComponent)
+                }
+            }
+        }
         .onChange(of: text) { _, t in ChatDrafts.save(chatID, t, attached) }
         .onChange(of: attached) { _, a in ChatDrafts.save(chatID, text, a) }
     }
@@ -236,7 +258,7 @@ struct ChatView: View {
             if !attached.isEmpty || uploading > 0 {
                 HStack {
                     Image(systemName: "paperclip")
-                    Text(uploading > 0 ? "загружаю фото…" : "фото: \(attached.count)")
+                    Text(uploading > 0 ? "загружаю…" : "вложений: \(attached.count)")
                     Spacer()
                     if uploading == 0 { Button("Убрать") { attached = [] } }
                 }
@@ -253,9 +275,16 @@ struct ChatView: View {
                             Image(systemName: "slash.circle").font(.title3).foregroundStyle(skill == nil ? Color.pFog : Color.pBlue).frame(width: 30, height: 38)
                         }
                         .accessibilityLabel("Режимы")
-                        PhotosPicker(selection: $photos, maxSelectionCount: 5, matching: .images) {
-                            Image(systemName: "photo").font(.title3).foregroundStyle(Color.pFog).frame(width: 34, height: 38)
+                        Menu {
+                            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                                Button { showCamera = true } label: { Label("Снять фото", systemImage: "camera") }
+                            }
+                            Button { showGallery = true } label: { Label("Галерея", systemImage: "photo.on.rectangle") }
+                            Button { showFiles = true } label: { Label("Файл", systemImage: "doc") }
+                        } label: {
+                            Image(systemName: "plus.circle").font(.title3).foregroundStyle(Color.pFog).frame(width: 34, height: 38)
                         }
+                        .accessibilityLabel("Прикрепить")
                         TextField("Сообщение", text: $text, axis: .vertical)
                             .lineLimit(1...6)
                             .padding(.horizontal, 12).padding(.vertical, 9)
@@ -403,19 +432,23 @@ struct ChatView: View {
     private func attach(_ items: [PhotosPickerItem]) async {
         guard !items.isEmpty else { return }
         photos = []
-        uploading += items.count
         for it in items {
-            defer { uploading -= 1 }
             guard let data = try? await it.loadTransferable(type: Data.self) else { continue }
             let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) ?? data
-            do {
-                let file = try await store.api.upload(jpeg, name: "photo_\(Int(Date().timeIntervalSince1970)).jpg")
-                attached.append(file)
-                var d = ChatDrafts.load(chatID)   // из чата могли уже выйти
-                if !d.files.contains(file) { d.files.append(file); ChatDrafts.save(chatID, d.text, d.files) }
-            } catch {
-                self.error = "Фото не загрузилось: " + error.localizedDescription
-            }
+            await attachData(jpeg, name: "photo_\(Int(Date().timeIntervalSince1970)).jpg")
+        }
+    }
+
+    private func attachData(_ data: Data, name: String) async {
+        uploading += 1
+        defer { uploading -= 1 }
+        do {
+            let file = try await store.api.upload(data, name: name)
+            attached.append(file)
+            var d = ChatDrafts.load(chatID)   // из чата могли уже выйти
+            if !d.files.contains(file) { d.files.append(file); ChatDrafts.save(chatID, d.text, d.files) }
+        } catch {
+            self.error = "Не загрузилось: " + error.localizedDescription
         }
     }
 
@@ -806,5 +839,30 @@ private struct FeedList: View, Equatable {
     private var photos: [String] {
         var seen = Set<String>()
         return feed.filter { $0.who != "tool" }.flatMap { ChatPhoto.paths(in: $0.text ?? "") }.filter { seen.insert($0).inserted }
+    }
+}
+
+/// Снимок с камеры.
+private struct CameraPicker: UIViewControllerRepresentable {
+    let onShot: (UIImage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let p = UIImagePickerController()
+        p.sourceType = .camera
+        p.delegate = context.coordinator
+        return p
+    }
+    func updateUIViewController(_ vc: UIImagePickerController, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let parent: CameraPicker
+        init(_ p: CameraPicker) { parent = p }
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let img = info[.originalImage] as? UIImage { parent.onShot(img) }
+            parent.dismiss()
+        }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.dismiss() }
     }
 }
