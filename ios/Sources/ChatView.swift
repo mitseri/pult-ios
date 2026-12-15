@@ -46,7 +46,6 @@ struct ChatView: View {
     @State private var vybor: VyborRef?
     @State private var below = false      // конец ленты ушёл за экран
     @State private var scrollJob: Task<Void, Never>?
-    @State private var pinned = true      // читатель у низа: новые сообщения тянут вниз. Любое касание вверх снимает.
     @State private var skill: Skill?
     @State private var showSkills = false
     @State private var showRules = false
@@ -143,21 +142,13 @@ struct ChatView: View {
                 .onPreferenceChange(FeedBottomKey.self) { bottom in
                     let far = viewportH > 0 && bottom > viewportH + 80
                     if far != below { withAnimation(.snappy) { below = far } }
-                    if !far { pinned = true }
                 }
                 // defaultScrollAnchor(.bottom) убран: на iOS 17 он тянет вниз при любом росте ленты (строка «работаю»). Вход в чат — toEnd в onAppear.
                 .scrollDismissesKeyboard(.interactively)
-                // Палец на ленте — пользователь рулит сам: докрутку вниз отменяем, свайп к прошлому снимает «прилипание».
-                .simultaneousGesture(DragGesture(minimumDistance: 0)
-                    .onChanged { g in
-                        scrollJob?.cancel()
-                        if g.translation.height > 6 { pinned = false }
-                    }
-                    .onEnded { g in if g.translation.height < -6 && !below { pinned = true } })
                 // Ниже есть сообщения — маленькая кнопка «в самый низ».
                 .overlay(alignment: .bottomTrailing) {
                     if below {
-                        Button { pinned = true; toEnd(proxy) } label: {
+                        Button { toEnd(proxy) } label: {
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(Color.pText)
@@ -171,21 +162,10 @@ struct ChatView: View {
                         .transition(.opacity)
                     }
                 }
-                // Новое последнее сообщение — вниз. Не по числу: свежая лента той же длины, что и сохранённая.
-                .onChange(of: feed.last?.k) { old, new in
-                    // Решаем до перерисовки: был ли читатель внизу. Своё сообщение и первая загрузка — всегда вниз.
-                    // «Своё» — только момент отправки (локальная копия). Подмена её настоящим сообщением с компа — не повод тащить вниз.
-                    let justSent = (new ?? "").hasPrefix("local.") && feed.last?.who == "me"
-                    if justSent { pinned = true }
-                    if old == nil || justSent || pinned { toEnd(proxy) }
-                }
+                // Автопрокрутки нет: вниз только при входе в чат и по кнопке-стрелке.
                 .onAppear { toEnd(proxy); PushClear.chat(chatID) }
                 .onChange(of: scenePhase) { _, p in if p == .active { PushClear.chat(chatID) } }
                 .onChange(of: feed.count) { _, _ in PushClear.chat(chatID) }
-                // Клавиатура открылась или поле выросло — конец чата и строка ввода остаются на виду.
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                    if pinned && !below { withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) } }
-                }
             }
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Color.pCoral).padding(.horizontal).padding(.top, 6)
