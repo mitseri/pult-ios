@@ -581,6 +581,16 @@ struct MessageView: View {
     @AppStorage("chatFont") private var chatFont = 15.0
     private var textFont: Font { .system(size: UIFontMetrics.default.scaledValue(for: chatFont)) }
 
+    /// « · 14:32» сегодня, « · 12 дек., 14:32» в другой день.
+    static func stamp(_ at: Double?) -> String {
+        guard let at, at > 0 else { return "" }
+        let d = Date(timeIntervalSince1970: at)
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.setLocalizedDateFormatFromTemplate(Calendar.current.isDateInToday(d) ? "HH:mm" : "d MMM HH:mm")
+        return " · " + f.string(from: d)
+    }
+
     var body: some View {
         if m.who == "tool" {
             let items = m.items ?? []
@@ -597,7 +607,7 @@ struct MessageView: View {
             let photos = ChatPhoto.paths(in: parsed.text)
             let shown = photos.isEmpty ? parsed.text : ChatPhoto.strip(parsed.text)
             VStack(alignment: m.who == "me" ? .trailing : .leading, spacing: 8) {
-                Text(m.who == "me" ? "Вы" : "Ответ")
+                Text((m.who == "me" ? "Вы" : "Ответ") + Self.stamp(m.at))
                     .font(.caption2.weight(.bold)).foregroundStyle(m.who == "me" ? Color.pDim : Color.pBlue)
                     .padding(.horizontal, 6).padding(.bottom, -4)
                 ForEach(Array(CopyBlocks.split(shown).enumerated()), id: \.offset) { _, seg in
