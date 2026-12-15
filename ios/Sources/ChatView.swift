@@ -141,7 +141,7 @@ struct ChatView: View {
                     let far = viewportH > 0 && bottom > viewportH + 80
                     if far != below { withAnimation(.snappy) { below = far } }
                 }
-                .defaultScrollAnchor(.bottom)                  // чат открывается с последних сообщений
+                // defaultScrollAnchor(.bottom) убран: на iOS 17 он тянет вниз при любом росте ленты (строка «работаю»). Вход в чат — toEnd в onAppear.
                 .scrollDismissesKeyboard(.interactively)
                 // Ниже есть сообщения — маленькая кнопка «в самый низ».
                 .overlay(alignment: .bottomTrailing) {
