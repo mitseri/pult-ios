@@ -161,9 +161,11 @@ struct ChatView: View {
                     }
                 }
                 // Новое последнее сообщение — вниз. Не по числу: свежая лента той же длины, что и сохранённая.
-                .onChange(of: feed.last?.k) { old, _ in
+                .onChange(of: feed.last?.k) { old, new in
                     // Решаем до перерисовки: был ли читатель внизу. Своё сообщение и первая загрузка — всегда вниз.
-                    if old == nil || feed.last?.who == "me" || !below { toEnd(proxy) }
+                    // «Своё» — только момент отправки (локальная копия). Подмена её настоящим сообщением с компа — не повод тащить вниз.
+                    let justSent = (new ?? "").hasPrefix("local.") && feed.last?.who == "me"
+                    if old == nil || justSent || !below { toEnd(proxy) }
                 }
                 .onAppear { toEnd(proxy); PushClear.chat(chatID) }
                 .onChange(of: scenePhase) { _, p in if p == .active { PushClear.chat(chatID) } }
