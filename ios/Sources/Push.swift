@@ -54,7 +54,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-        done([.banner, .sound, .list, .badge])
+        // Пока Пульт открыт на экране — ни баннера, ни звука: ответ и так виден в чате.
+        Task { @MainActor in
+            done(UIApplication.shared.applicationState == .active ? [.badge] : [.banner, .sound, .list, .badge])
+        }
     }
 
     func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse,
