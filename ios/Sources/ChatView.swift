@@ -38,6 +38,7 @@ struct ChatView: View {
     @GestureState private var holding = false
     @State private var vybor: VyborRef?
     @State private var below = false      // конец ленты ушёл за экран
+    @State private var scrollJob: Task<Void, Never>?
     @State private var skill: Skill?
     @State private var showSkills = false
     @State private var showRules = false
@@ -81,6 +82,18 @@ struct ChatView: View {
         .onChange(of: attached) { _, a in ChatDrafts.save(chatID, text, a) }
     }
 
+    /// Высота длинной ленты уточняется по ходу отрисовки — докручиваем несколько раз; новый вызов отменяет прежний.
+    private func toEnd(_ proxy: ScrollViewProxy) {
+        scrollJob?.cancel()
+        scrollJob = Task { @MainActor in
+            for ms in [0, 80, 250, 600, 1200] {
+                try? await Task.sleep(for: .milliseconds(ms))
+                if Task.isCancelled { return }
+                proxy.scrollTo("end", anchor: .bottom)
+            }
+        }
+    }
+
     private var screen: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
@@ -96,7 +109,7 @@ struct ChatView: View {
                 // Ниже есть сообщения — маленькая кнопка «в самый низ».
                 .overlay(alignment: .bottomTrailing) {
                     if below {
-                        Button { withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) } } label: {
+                        Button { toEnd(proxy) } label: {
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(Color.pText)
@@ -111,14 +124,11 @@ struct ChatView: View {
                     }
                 }
                 // Новое последнее сообщение — вниз. Не по числу: свежая лента той же длины, что и сохранённая.
-                .task(id: feed.last?.k) {
-                    // Высота длинной ленты уточняется по ходу отрисовки — докручиваем несколько раз.
-                    for ms in [0, 60, 250, 600] {
-                        try? await Task.sleep(for: .milliseconds(ms))
-                        if Task.isCancelled { return }
-                        proxy.scrollTo("end", anchor: .bottom)
-                    }
+                .onChange(of: feed.last?.k) { old, _ in
+                    // Решаем до перерисовки: был ли читатель внизу. Своё сообщение и первая загрузка — всегда вниз.
+                    if old == nil || feed.last?.who == "me" || !below { toEnd(proxy) }
                 }
+                .onAppear { toEnd(proxy) }
                 // Клавиатура открылась или поле выросло — конец чата и строка ввода остаются на виду.
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                     withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
