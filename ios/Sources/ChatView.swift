@@ -1,6 +1,7 @@
 import PhotosUI
 import UniformTypeIdentifiers
 import SwiftUI
+import UserNotifications
 
 /// Набранное, но не отправленное: переживает выход из чата и перезапуск приложения.
 enum ChatDrafts {
@@ -27,6 +28,8 @@ struct ChatView: View {
     @State private var text = ""
     @State private var photos: [PhotosPickerItem] = []
     @State private var showGallery = false
+    @State private var viewportH: CGFloat = 0
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showCamera = false
     @State private var showFiles = false
     @State private var attached: [String] = []        // пути файлов на компе
@@ -122,9 +125,21 @@ struct ChatView: View {
                 ScrollView {
                     FeedList(feed: feed, working: status == .working,
                              onPick: { pick in Task { await send(pick) } }, onVybor: { vybor = $0 },
-                             onEnd: { seen in withAnimation(.snappy) { below = !seen } })
+                             onEnd: { _ in })
                         .equatable()
                         .environment(\.chatID, chatID)
+                        // Низ ленты относительно экрана: измеряем сами, метка внизу в ленивом списке врёт.
+                        .background(GeometryReader { g in
+                            Color.clear.preference(key: FeedBottomKey.self, value: g.frame(in: .named("chatScroll")).maxY)
+                        })
+                }
+                .coordinateSpace(name: "chatScroll")
+                .background(GeometryReader { g in
+                    Color.clear.onAppear { viewportH = g.size.height }.onChange(of: g.size.height) { _, h in viewportH = h }
+                })
+                .onPreferenceChange(FeedBottomKey.self) { bottom in
+                    let far = viewportH > 0 && bottom > viewportH + 80
+                    if far != below { withAnimation(.snappy) { below = far } }
                 }
                 .defaultScrollAnchor(.bottom)                  // чат открывается с последних сообщений
                 .scrollDismissesKeyboard(.interactively)
@@ -150,10 +165,12 @@ struct ChatView: View {
                     // Решаем до перерисовки: был ли читатель внизу. Своё сообщение и первая загрузка — всегда вниз.
                     if old == nil || feed.last?.who == "me" || !below { toEnd(proxy) }
                 }
-                .onAppear { toEnd(proxy) }
+                .onAppear { toEnd(proxy); PushClear.chat(chatID) }
+                .onChange(of: scenePhase) { _, p in if p == .active { PushClear.chat(chatID) } }
+                .onChange(of: feed.count) { _, _ in PushClear.chat(chatID) }
                 // Клавиатура открылась или поле выросло — конец чата и строка ввода остаются на виду.
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                    withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
+                    if !below { withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) } }
                 }
             }
             if let error {
@@ -864,5 +881,21 @@ private struct CameraPicker: UIViewControllerRepresentable {
             parent.dismiss()
         }
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.dismiss() }
+    }
+}
+
+private struct FeedBottomKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// Зашёл в чат — его уведомления на экране блокировки и в центре уведомлений убираем.
+enum PushClear {
+    static func chat(_ id: String) {
+        let c = UNUserNotificationCenter.current()
+        c.getDeliveredNotifications { list in
+            let ids = list.filter { ($0.request.content.userInfo["chat"] as? String) == id }.map { $0.request.identifier }
+            if !ids.isEmpty { c.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
     }
 }
