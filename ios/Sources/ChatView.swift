@@ -598,9 +598,14 @@ struct MessageView: View {
                 .font(.caption.monospaced()).foregroundStyle(Color.pDim).lineLimit(1)
                 .padding(.horizontal, 14)
         } else if m.who == "me", let note = VoiceStore.shared.match(m.text ?? "") {
-            VoiceBubble(note: note)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal, 12)
+            VStack(alignment: .trailing, spacing: 4) {
+                Text("Вы" + Self.stamp(m.at))
+                    .font(.caption2.weight(.bold)).foregroundStyle(Color.pDim)
+                    .padding(.horizontal, 6)
+                VoiceBubble(note: note)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal, 12)
         } else {
             let vy = VyborRef.parse(m.text ?? "")
             let parsed = Choices.parse(vy.text)
