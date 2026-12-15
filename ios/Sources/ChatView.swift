@@ -310,9 +310,9 @@ struct ChatView: View {
         if store.demo { feed = Demo.feed; return }
         do {
             let r: FeedReply = try await store.api.get("/api/feed?chat=\(chatID)&n=60")
-            // Свои сообщения никогда не пропадают: локальная копия уходит, только когда то же сообщение пришло с компьютера.
+            // Локальная копия уходит, когда то же сообщение пришло с компьютера, а старше получаса — в любом случае: иначе висит внизу вечно.
             let waiting = feed.filter { f in
-                guard f.k.hasPrefix("local.") else { return false }
+                guard f.k.hasPrefix("local."), Date().timeIntervalSince1970 - (f.at ?? 0) < 1800 else { return false }
                 let t = (f.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 return !r.items.contains { it in
                     guard it.who == "me", (it.at ?? 0) >= (f.at ?? 0) - 120 else { return false }
@@ -358,7 +358,8 @@ struct ChatView: View {
         let saved = (text, attached, skill)
         if choice == nil { text = ""; attached = []; skill = nil }
         error = nil
-        feed.append(FeedItem(k: "local.\(UUID().uuidString)", who: "me", at: Date().timeIntervalSince1970, text: body))
+        let local = "local.\(UUID().uuidString)"
+        feed.append(FeedItem(k: local, who: "me", at: Date().timeIntervalSince1970, text: body))
         let prev = sendTail
         let id = chatID
         let cid = UUID().uuidString
@@ -370,6 +371,7 @@ struct ChatView: View {
                 return true
             } catch {
                 self.error = "Не отправилось: " + error.localizedDescription
+                feed.removeAll { $0.k == local }   // не дошло — не показываем как отправленное
                 if choice == nil, text.isEmpty { (text, attached, skill) = saved }   // вернуть текст, чтобы не потерять
                 if choice == nil, ChatDrafts.load(id).text.isEmpty, ChatDrafts.load(id).files.isEmpty { ChatDrafts.save(id, saved.0, saved.1) }   // из чата уже вышли
                 return false
