@@ -56,6 +56,8 @@ struct ChatView: View {
     @State private var laterBody = ""
     @State private var laterCount = 0
     @State private var showPhrases = false
+    @State private var model = ""                     // модель, которой отвечает чат
+    @State private var effort = ""
 
     private var chat: ChatItem? { store.chats.first { $0.id == chatID } }
     private var status: Store.Status { chat.map { store.status($0) } ?? .free }
@@ -192,6 +194,7 @@ struct ChatView: View {
                     StatusBadge(status: status)
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) { modelMenu }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showAccess = true } label: { Image(systemName: "cursorarrow.rays") }
                     .accessibilityLabel("Доступ к компьютеру")
@@ -205,11 +208,49 @@ struct ChatView: View {
             if text.isEmpty && attached.isEmpty { (text, attached) = ChatDrafts.load(chatID) }
             if feed.isEmpty, !store.demo, let old: [FeedItem] = DiskCache.load("feed-" + chatID) { feed = old }
             await load()
+            await loadPrefs()
             await countLater()
             if let t = PushHub.shared.takeReply(for: chatID) { await send(t) }
             if store.demo, CommandLine.arguments.contains("-vybor") { vybor = VyborRef(id: "reviews", title: "") }
             if store.demo, CommandLine.arguments.contains("-access") { showAccess = true }
         }
+    }
+
+    private static let models = [("sonnet", "Sonnet"), ("opus", "Opus"), ("fable", "Fable"), ("haiku", "Haiku")]
+    private static let efforts = [("", "Авто"), ("low", "Низкое"), ("medium", "Среднее"), ("high", "Высокое"), ("xhigh", "Очень высокое"), ("max", "Максимум")]
+
+    /// Какой моделью и с каким усилием отвечает чат. Вступает в силу со следующего сообщения.
+    private var modelMenu: some View {
+        Menu {
+            Section("Модель") {
+                ForEach(Self.models, id: \.0) { m in
+                    Button { Task { await setPref("model", m.0) } } label: {
+                        if model == m.0 { Label(m.1, systemImage: "checkmark") } else { Text(m.1) }
+                    }
+                }
+            }
+            Section("Усилие") {
+                ForEach(Self.efforts, id: \.0) { e in
+                    Button { Task { await setPref("effort", e.0) } } label: {
+                        if effort == e.0 { Label(e.1, systemImage: "checkmark") } else { Text(e.1) }
+                    }
+                }
+            }
+        } label: { Image(systemName: "cpu") }
+        .accessibilityLabel("Модель: " + (Self.models.first { $0.0 == model }?.1 ?? ""))
+    }
+
+    private func loadPrefs() async {
+        guard !store.demo, let d = try? await store.api.json("/api/prefs?chat=" + chatID), let p = d["prefs"] as? [String: Any] else { return }
+        model = p["model"] as? String ?? ""
+        effort = p["effort"] as? String ?? ""
+    }
+
+    private func setPref(_ key: String, _ v: String) async {
+        let old = (model, effort)
+        if key == "model" { model = v } else { effort = v }
+        do { _ = try await store.api.post("/api/prefs", ["chat": chatID, "prefs": [key: v]]) as PCOK }
+        catch { (model, effort) = old; self.error = (error as? APIError)?.message ?? error.localizedDescription }
     }
 
     private var draftBar: some View {
