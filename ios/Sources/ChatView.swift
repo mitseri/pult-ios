@@ -422,6 +422,20 @@ struct ChatView: View {
         drafts = out
     }
 
+    /// Компьютер отдаёт только последние 60. Убирать верхние из открытой ленты нельзя: то, что читаешь, уезжает.
+    private func keptAbove(_ fresh: [FeedItem]) -> [FeedItem] {
+        func order(_ k: String) -> (Int, Int) {
+            let p = k.split(separator: ".").compactMap { Int($0) }
+            return p.count == 2 ? (p[0], p[1]) : (0, 0)
+        }
+        let old = feed.filter { !$0.k.hasPrefix("local.") }
+        guard let first = fresh.first, let last = old.last, order(last.k) >= order(first.k) else { return fresh }
+        let above = old.filter { order($0.k) < order(first.k) }
+        // Граница прошла посреди блока действий — он уже есть сверху целиком.
+        let tail = above.last?.who == "tool" && first.who == "tool" ? Array(fresh.dropFirst()) : fresh
+        return above + tail
+    }
+
     private func load() async {
         if store.demo { feed = Demo.feed; return }
         do {
@@ -436,9 +450,9 @@ struct ChatView: View {
                     return x == t || x.contains(t) || t.contains(x)
                 }
             }
-            let shown = r.items + waiting
+            let shown = keptAbove(r.items) + waiting
             if shown != feed { feed = shown }
-            DiskCache.save(shown, "feed-" + chatID)
+            DiskCache.save(r.items + waiting, "feed-" + chatID)
             if let last = r.items.last(where: { $0.who != "tool" }), let at = last.at {
                 store.markRead(chatID, at: max(at, chat?.last_at ?? 0))
             }
