@@ -220,6 +220,8 @@ final class RelayConn {
         Task { await self.flush() }
     }
 
+    func flushSoon() { Task { await self.flush() } }
+
     /// Отдать записанные проблемы на ПК. Стираются только когда ПК подтвердил, что записал.
     private func flush() async {
         let lines = ProblemLog.pending()

@@ -46,6 +46,8 @@ struct ChatView: View {
     @State private var vybor: VyborRef?
     @State private var below = false      // конец ленты ушёл за экран
     @State private var scrollJob: Task<Void, Never>?
+    @State private var entered = false    // вниз при входе — только один раз, не при возврате с других экранов
+    @State private var trace = ScrollTrace()
     @State private var skill: Skill?
     @State private var showSkills = false
     @State private var showRules = false
@@ -109,6 +111,10 @@ struct ChatView: View {
         .onChange(of: attached) { _, a in ChatDrafts.save(chatID, text, a) }
     }
 
+    private func sendTrace() {
+        store.api.relay?.flushSoon()
+    }
+
     /// Высота длинной ленты уточняется по ходу отрисовки — докручиваем несколько раз; новый вызов отменяет прежний.
     private func toEnd(_ proxy: ScrollViewProxy) {
         scrollJob?.cancel()
@@ -132,23 +138,32 @@ struct ChatView: View {
                         .environment(\.chatID, chatID)
                         // Низ ленты относительно экрана: измеряем сами, метка внизу в ленивом списке врёт.
                         .background(GeometryReader { g in
-                            Color.clear.preference(key: FeedBottomKey.self, value: g.frame(in: .named("chatScroll")).maxY)
+                            Color.clear.preference(key: FeedBottomKey.self, value: g.frame(in: .named("chatScroll")))
                         })
                 }
                 .coordinateSpace(name: "chatScroll")
                 .background(GeometryReader { g in
                     Color.clear.onAppear { viewportH = g.size.height }.onChange(of: g.size.height) { _, h in viewportH = h }
                 })
-                .onPreferenceChange(FeedBottomKey.self) { bottom in
-                    let far = viewportH > 0 && bottom > viewportH + 80
+                .onPreferenceChange(FeedBottomKey.self) { frame in
+                    if trace.move(frame, screen: viewportH) { sendTrace() }
+                    let far = viewportH > 0 && frame.maxY > viewportH + 80
                     if far != below { withAnimation(.snappy) { below = far } }
                 }
                 // defaultScrollAnchor(.bottom) убран: на iOS 17 он тянет вниз при любом росте ленты (строка «работаю»). Вход в чат — toEnd в onAppear.
                 .scrollDismissesKeyboard(.interactively)
+                // Только для журнала прыжков: ничего не двигает.
+                .simultaneousGesture(DragGesture(minimumDistance: 0)
+                    .onChanged { g in trace.touch(Int(g.translation.height)) }
+                    .onEnded { g in trace.release(Int(g.translation.height)) })
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in trace.note("клава+") }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in trace.note("клава-") }
+                .onChange(of: feed.last?.k) { _, _ in trace.note("новое \(feed.last?.who ?? "-") всего \(feed.count)") }
+                .onChange(of: status == .working) { _, on in trace.note(on ? "работаю+" : "работаю-") }
                 // Ниже есть сообщения — маленькая кнопка «в самый низ».
                 .overlay(alignment: .bottomTrailing) {
                     if below {
-                        Button { toEnd(proxy) } label: {
+                        Button { trace.press(); toEnd(proxy); sendTrace() } label: {
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(Color.pText)
@@ -163,7 +178,10 @@ struct ChatView: View {
                     }
                 }
                 // Автопрокрутки нет: вниз только при входе в чат и по кнопке-стрелке.
-                .onAppear { toEnd(proxy); PushClear.chat(chatID) }
+                .onAppear {
+                    PushClear.chat(chatID)
+                    if entered { trace.note("экран снова виден") } else { entered = true; trace.press(); toEnd(proxy) }
+                }
                 .onChange(of: scenePhase) { _, p in if p == .active { PushClear.chat(chatID) } }
                 .onChange(of: feed.count) { _, _ in PushClear.chat(chatID) }
             }
@@ -918,8 +936,68 @@ private struct CameraPicker: UIViewControllerRepresentable {
 }
 
 private struct FeedBottomKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
+/// Журнал прыжков ленты: помнит последние события и, если лента сама уехала вниз, записывает их в problems.log.
+/// Текстов сообщений не пишет.
+private final class ScrollTrace {
+    private var events: [String] = []
+    private var samples: [(t: Date, gap: CGFloat)] = []
+    private var last = CGRect.zero
+    private var finger = false
+    private var pressed = Date.distantPast
+    private var dumped = Date.distantPast
+
+    private func stamp() -> String { String(format: "%.2f", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 100)) }
+
+    func note(_ what: String) {
+        events.append("\(stamp()) \(what)")
+        if events.count > 16 { events.removeFirst(events.count - 16) }
+    }
+
+    func touch(_ dy: Int) {
+        if !finger { finger = true; note("палец вниз на ленте") }
+    }
+
+    func release(_ dy: Int) {
+        finger = false
+        note("палец отпущен, сдвиг \(dy)")
+    }
+
+    /// Вход в чат или кнопка-стрелка — прыжок ожидаемый.
+    func press() {
+        pressed = Date()
+        note("вниз по команде")
+    }
+
+    /// true — записали прыжок, пора отправить журнал.
+    func move(_ f: CGRect, screen: CGFloat) -> Bool {
+        guard screen > 0 else { return false }
+        let now = Date()
+        let gap = f.maxY - screen                       // сколько до низа
+        let was = last.height > 0 ? last.maxY - screen : gap
+        let dy = last.minY - f.minY                     // сдвиг вниз по ленте
+        let dh = f.height - last.height
+        if abs(dh) > 40 && last.height > 0 { note("высота \(Int(last.height))→\(Int(f.height))") }
+        samples.append((now, gap))
+        samples.removeAll { now.timeIntervalSince($0.t) > 1.5 }
+        let far = samples.map(\.gap).max() ?? gap
+        let jump = was - gap > 200                       // разом приблизились к низу
+        let arrived = gap < 40 && far > 300              // быстро доехали до самого низа
+        last = f
+        guard jump || arrived, now.timeIntervalSince(pressed) > 2.5, now.timeIntervalSince(dumped) > 3 else { return false }
+        dumped = now
+        ProblemLog.add("ЛЕНТА ПРЫЖОК \(stamp()): до низа \(Int(far))→\(Int(was))→\(Int(gap)), сдвиг \(Int(dy)), высота \(Int(f.height - dh))→\(Int(f.height)), экран \(Int(screen)), палец \(finger ? "да" : "нет")")
+        var line = ""
+        for e in events {
+            if line.count + e.count > 180 { ProblemLog.add("лента: " + line); line = "" }
+            line += e + "; "
+        }
+        if !line.isEmpty { ProblemLog.add("лента: " + line) }
+        return true
+    }
 }
 
 /// Зашёл в чат — его уведомления на экране блокировки и в центре уведомлений убираем.
