@@ -202,7 +202,6 @@ struct ChatView: View {
                     StatusBadge(status: status)
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) { modelMenu }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showAccess = true } label: { Image(systemName: "cursorarrow.rays") }
                     .accessibilityLabel("Доступ к компьютеру")
@@ -225,6 +224,8 @@ struct ChatView: View {
     }
 
     private static let models = [("sonnet", "Sonnet"), ("opus", "Opus"), ("fable", "Fable"), ("haiku", "Haiku")]
+    private static let modelHints = ["sonnet": "умная · токенов средне", "opus": "очень умная · токенов много",
+                                     "fable": "самая умная · токенов больше всех", "haiku": "простая · токенов мало"]
     private static let efforts = [("", "Авто"), ("low", "Низкое"), ("medium", "Среднее"), ("high", "Высокое"), ("xhigh", "Очень высокое"), ("max", "Максимум")]
 
     /// Какой моделью и с каким усилием отвечает чат. Вступает в силу со следующего сообщения.
@@ -233,7 +234,8 @@ struct ChatView: View {
             Section("Модель") {
                 ForEach(Self.models, id: \.0) { m in
                     Button { Task { await setPref("model", m.0) } } label: {
-                        if model == m.0 { Label(m.1, systemImage: "checkmark") } else { Text(m.1) }
+                        let name = m.1 + " (" + (Self.modelHints[m.0] ?? "") + ")"
+                        if model == m.0 { Label(name, systemImage: "checkmark") } else { Text(name) }
                     }
                 }
             }
@@ -244,7 +246,13 @@ struct ChatView: View {
                     }
                 }
             }
-        } label: { Image(systemName: "cpu") }
+        } label: {
+            Label(Self.models.first { $0.0 == model }?.1 ?? "Модель", systemImage: "cpu")
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .pGlass(16)
+        }
+        .foregroundStyle(Color.pText)
         .accessibilityLabel("Модель: " + (Self.models.first { $0.0 == model }?.1 ?? ""))
     }
 
@@ -296,6 +304,7 @@ struct ChatView: View {
             }
             .foregroundStyle(Color.pText)
             Spacer()
+            modelMenu
         }
         .padding(.horizontal, 12)
         .sheet(isPresented: $showPhrases) { PhrasesView() }
