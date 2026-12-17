@@ -45,6 +45,8 @@ struct ChatView: View {
     @GestureState private var holding = false
     @State private var vybor: VyborRef?
     @State private var below = false      // конец ленты ушёл за экран
+    @State private var loading = false    // запрос ленты в пути
+    @State private var again = false      // пока шёл запрос, пришло новое событие
     @State private var scrollJob: Task<Void, Never>?
     @State private var entered = false    // вниз при входе — только один раз, не при возврате с других экранов
     @State private var trace = ScrollTrace()
@@ -80,7 +82,7 @@ struct ChatView: View {
         .onChange(of: store.feedTick) { _, _ in
             // Событие чужого чата ленту этого не трогает.
             if let s = store.feedSid, s != chatID, s != chat?.last_sid { return }
-            Task { await load() }
+            Task { await reload() }
         }
         .onChange(of: feed) { _, _ in Task { await checkDrafts(force: false) } }
         .onChange(of: vybor) { _, v in if v == nil { Task { await checkDrafts(force: true) } } }
@@ -154,10 +156,6 @@ struct ChatView: View {
                 }
                 // defaultScrollAnchor(.bottom) убран: на iOS 17 он тянет вниз при любом росте ленты (строка «работаю»). Вход в чат — toEnd в onAppear.
                 .scrollDismissesKeyboard(.interactively)
-                // Только для журнала прыжков: ничего не двигает.
-                .simultaneousGesture(DragGesture(minimumDistance: 0)
-                    .onChanged { g in trace.touch(Int(g.translation.height)) }
-                    .onEnded { g in trace.release(Int(g.translation.height)) })
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in trace.note("клава+") }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in trace.note("клава-") }
                 .onChange(of: feed.last?.k) { _, _ in trace.note("новое \(feed.last?.who ?? "-") всего \(feed.count)") }
@@ -216,7 +214,7 @@ struct ChatView: View {
         .task {
             if text.isEmpty && attached.isEmpty { (text, attached) = ChatDrafts.load(chatID) }
             if feed.isEmpty, !store.demo, let old: [FeedItem] = DiskCache.load("feed-" + chatID) { feed = old }
-            await load()
+            await reload()
             await loadPrefs()
             await countLater()
             if let t = PushHub.shared.takeReply(for: chatID) { await send(t) }
@@ -436,6 +434,14 @@ struct ChatView: View {
         // Граница прошла посреди блока действий — он уже есть сверху целиком.
         let tail = above.last?.who == "tool" && first.who == "tool" ? Array(fresh.dropFirst()) : fresh
         return above + tail
+    }
+
+    /// Один запрос ленты за раз: иначе старый ответ приходит позже нового и лента дёргается.
+    private func reload() async {
+        if loading { again = true; return }
+        loading = true
+        repeat { again = false; await load() } while again
+        loading = false
     }
 
     private func load() async {
@@ -700,10 +706,12 @@ struct ChatView: View {
 
 // MARK: - Сообщение
 
-struct MessageView: View {
+struct MessageView: View, Equatable {
     let m: FeedItem
     let onPick: (String) -> Void
     let onVybor: (VyborRef) -> Void
+    // Сообщение не менялось — не перерисовываем (разбор текста, ссылок, фото дорогой).
+    static func == (a: MessageView, b: MessageView) -> Bool { a.m == b.m }
     @AppStorage("chatFont") private var chatFont = 15.0
     private var textFont: Font { .system(size: UIFontMetrics.default.scaledValue(for: chatFont)) }
 
@@ -711,10 +719,16 @@ struct MessageView: View {
     static func stamp(_ at: Double?) -> String {
         guard let at, at > 0 else { return "" }
         let d = Date(timeIntervalSince1970: at)
+        return " · " + (Calendar.current.isDateInToday(d) ? timeF : dayF).string(from: d)
+    }
+    // Создавать форматтер на каждую перерисовку дорого — держим два готовых.
+    private static let timeF = fmt("HH:mm")
+    private static let dayF = fmt("d MMM HH:mm")
+    private static func fmt(_ t: String) -> DateFormatter {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ru_RU")
-        f.setLocalizedDateFormatFromTemplate(Calendar.current.isDateInToday(d) ? "HH:mm" : "d MMM HH:mm")
-        return " · " + f.string(from: d)
+        f.setLocalizedDateFormatFromTemplate(t)
+        return f
     }
 
     var body: some View {
@@ -918,7 +932,7 @@ private struct FeedList: View, Equatable {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 9) {
-            ForEach(feed) { m in MessageView(m: m, onPick: onPick, onVybor: onVybor) }
+            ForEach(feed) { m in MessageView(m: m, onPick: onPick, onVybor: onVybor).equatable() }
             if working {
                 HStack(spacing: 7) {
                     Circle().fill(Color.pMint).frame(width: 8, height: 8)
@@ -977,7 +991,6 @@ private final class ScrollTrace {
     private var events: [String] = []
     private var samples: [(t: Date, gap: CGFloat)] = []
     private var last = CGRect.zero
-    private var finger = false
     private var pressed = Date.distantPast
     private var dumped = Date.distantPast
 
@@ -986,15 +999,6 @@ private final class ScrollTrace {
     func note(_ what: String) {
         events.append("\(stamp()) \(what)")
         if events.count > 16 { events.removeFirst(events.count - 16) }
-    }
-
-    func touch(_ dy: Int) {
-        if !finger { finger = true; note("палец вниз на ленте") }
-    }
-
-    func release(_ dy: Int) {
-        finger = false
-        note("палец отпущен, сдвиг \(dy)")
     }
 
     /// Вход в чат или кнопка-стрелка — прыжок ожидаемый.
@@ -1020,7 +1024,7 @@ private final class ScrollTrace {
         last = f
         guard jump || arrived, now.timeIntervalSince(pressed) > 2.5, now.timeIntervalSince(dumped) > 3 else { return false }
         dumped = now
-        ProblemLog.add("ЛЕНТА ПРЫЖОК \(stamp()): до низа \(Int(far))→\(Int(was))→\(Int(gap)), сдвиг \(Int(dy)), высота \(Int(f.height - dh))→\(Int(f.height)), экран \(Int(screen)), палец \(finger ? "да" : "нет")")
+        ProblemLog.add("ЛЕНТА ПРЫЖОК \(stamp()): до низа \(Int(far))→\(Int(was))→\(Int(gap)), сдвиг \(Int(dy)), высота \(Int(f.height - dh))→\(Int(f.height)), экран \(Int(screen))")
         var line = ""
         for e in events {
             if line.count + e.count > 180 { ProblemLog.add("лента: " + line); line = "" }
