@@ -806,8 +806,14 @@ struct MessageView: View {
         }
     }
 
+    /// Разбор разметки дорогой, а лента перерисовывается часто: готовые куски держим в памяти.
+    private static var mdCache: [String: AttributedString] = [:]
     private func markdown(_ s: String) -> AttributedString {
-        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+        if let c = Self.mdCache[s] { return c }
+        let r = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+        if Self.mdCache.count > 400 { Self.mdCache.removeAll() }
+        Self.mdCache[s] = r
+        return r
     }
 }
 
