@@ -1237,7 +1237,7 @@ private struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
-private /// Человек тронул ленту (iOS 18+) — сообщаем, чтобы отменить докрутку вниз.
+/// Человек тронул ленту (iOS 18+) — сообщаем, чтобы отменить докрутку вниз.
 private struct OnUserScroll: ViewModifier {
     let action: () -> Void
 
@@ -1252,7 +1252,7 @@ private struct OnUserScroll: ViewModifier {
     }
 }
 
-struct FeedBottomKey: PreferenceKey {
+private struct FeedBottomKey: PreferenceKey {
     static var defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
