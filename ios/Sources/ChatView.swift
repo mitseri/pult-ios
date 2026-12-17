@@ -106,7 +106,7 @@ struct ChatView: View {
             draftJob?.cancel(); ChatDrafts.save(chatID, text, attached)
         }
         .onChange(of: photos) { _, items in Task { await attach(items) } }
-        .photosPicker(isPresented: $showGallery, selection: $photos, maxSelectionCount: 5, matching: .images)
+        .photosPicker(isPresented: $showGallery, selection: $photos, maxSelectionCount: 5, matching: .any(of: [.images, .videos]))
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { img in
                 Task {                                        // сжатие снимка — не на потоке экрана
@@ -575,6 +575,11 @@ struct ChatView: View {
         photos = []
         for it in items {
             guard let data = try? await it.loadTransferable(type: Data.self) else { continue }
+            if let t = it.supportedContentTypes.first, t.conforms(to: .movie) || t.conforms(to: .video) {
+                let ext = t.preferredFilenameExtension ?? "mov"
+                await attachData(data, name: "video_\(Int(Date().timeIntervalSince1970)).\(ext)")
+                continue
+            }
             let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) ?? data
             await attachData(jpeg, name: "photo_\(Int(Date().timeIntervalSince1970)).jpg")
         }
