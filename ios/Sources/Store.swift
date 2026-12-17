@@ -274,12 +274,53 @@ final class Store {
             if ev.state == "idle" { run[sid] = nil } else { run[sid] = ev.state }
             if ev.state == "idle" || ev.state == "error" || ev.state == "waiting_user" { feedSid = sid; feedTick += 1 }
         case "chats":
-            await loadChats()
-            feedSid = nil
+            // Комп присылает только изменившиеся чаты — подставляем их, не перекачивая весь список.
+            let touched: [String]
+            if ev.items != nil || ev.gone != nil {
+                touched = applyChats(ev.items ?? [], gone: ev.gone ?? [])
+                if let r = ev.rev { rev = r }
+            } else {
+                let old = chats
+                await loadChats()
+                touched = chats.filter { c in old.first { $0.id == c.id }.map { !Self.sameFeed($0, c) } ?? true }.map(\.id)
+            }
+            // Ленту открытого чата перечитываем, только если в чатах что-то поменялось по делу.
+            guard !touched.isEmpty else { return }
+            feedSid = touched.count == 1 ? touched[0] : nil
             feedTick += 1
         default:
             break
         }
+    }
+
+    /// Отметка «прочитано» ленту не меняет — её не считаем изменением.
+    private static func sameFeed(_ a: ChatItem, _ b: ChatItem) -> Bool {
+        var x = a
+        x.read_at = b.read_at
+        if x.state == "done", b.state == "waiting_user" || b.state == "done" { x.state = b.state }
+        return x == b
+    }
+
+    /// Подставляет изменившиеся чаты в список. Возвращает id чатов, у которых могла измениться лента.
+    private func applyChats(_ items: [ChatItem], gone: [String]) -> [String] {
+        var list = chats
+        var touched: [String] = []
+        if !gone.isEmpty { list.removeAll { gone.contains($0.id) } }
+        for c in items {
+            if let i = list.firstIndex(where: { $0.id == c.id }) {
+                if !Self.sameFeed(list[i], c) { touched.append(c.id) }
+                list[i] = c
+            } else {
+                list.append(c)
+                touched.append(c.id)
+            }
+        }
+        list.sort { (($0.pin ?? 0), $0.last_at ?? 0) > (($1.pin ?? 0), $1.last_at ?? 0) }
+        if list != chats {
+            chats = list
+            DiskCache.save(list, "chats")
+        }
+        return touched
     }
 
     func loadChats() async {
@@ -287,9 +328,12 @@ final class Store {
         do {
             let r: ChatsReply = try await api.get("/api/chats")
             if let items = r.items {
-                chats = items
+                let list = items
                     .sorted { (($0.pin ?? 0), $0.last_at ?? 0) > (($1.pin ?? 0), $1.last_at ?? 0) }
-                DiskCache.save(chats, "chats")
+                if list != chats {                   // без изменений список не трогаем — экран не перерисовывается
+                    chats = list
+                    DiskCache.save(list, "chats")
+                }
             }
             if let s = r.state { rev = s.rev }
             lastError = nil
@@ -333,6 +377,8 @@ final class Store {
 
     func markRead(_ chat: String, at: Double) {
         if demo { return }
+        // Уже отмечено до этого времени — не дёргаем ни комп, ни список чатов.
+        if let c = chats.first(where: { $0.id == chat }), (c.read_at ?? 0) >= at, c.state != "waiting_user" { return }
         Task { struct Ok: Decodable { var ok: Bool? }; let _: Ok? = try? await api.post("/api/read", ["chat": chat, "at": at]) }
         if let i = chats.firstIndex(where: { $0.id == chat }) {
             var c = chats[i]

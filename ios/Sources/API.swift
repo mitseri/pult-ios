@@ -45,6 +45,7 @@ struct ChatItem: Codable, Identifiable, Hashable {
     var read_at: Double?
     var state: String?
     var note: String?
+    var msgs: Int?
 }
 
 struct ChatsReply: Decodable {
@@ -86,10 +87,12 @@ struct RunEvent: Decodable {
     var note: String?
     var rev: Int?
     var chat: String?
+    var items: [ChatItem]?      // событие «chats»: только изменившиеся чаты
+    var gone: [String]?
 }
 
 extension RunEvent {
-    private enum Key: String, CodingKey { case type, sid, state, note, rev, chat }
+    private enum Key: String, CodingKey { case type, sid, state, note, rev, chat, items, gone }
 
     // В приветствии («hello») комп кладёт в state не строку, а объект. Раньше из-за этого всё приветствие
     // не разбиралось, и приложение считало, что связи нет, пока на компе что-нибудь не менялось.
@@ -101,6 +104,8 @@ extension RunEvent {
         note = try? c.decode(String.self, forKey: .note)
         rev = try? c.decode(Int.self, forKey: .rev)
         chat = try? c.decode(String.self, forKey: .chat)
+        items = try? c.decode([ChatItem].self, forKey: .items)
+        gone = try? c.decode([String].self, forKey: .gone)
     }
 }
 
@@ -161,8 +166,14 @@ final class API {
         return data
     }
 
+    /// Разбор ответа — не на потоке экрана: длинная лента не должна подвешивать прокрутку.
+    nonisolated private static func decode<T: Decodable>(_ data: Data) async throws -> T {
+        try await Task.detached(priority: .userInitiated) { Box(v: try JSONDecoder().decode(T.self, from: data)) }.value.v
+    }
+    private struct Box<V>: @unchecked Sendable { let v: V }
+
     func get<T: Decodable>(_ path: String) async throws -> T {
-        try JSONDecoder().decode(T.self, from: try await call(path))
+        try await Self.decode(try await call(path))
     }
 
     /// Ответ как словарь (страницы выбора — свободный JSON).
@@ -178,11 +189,11 @@ final class API {
 
     func post<T: Decodable>(_ path: String, _ body: [String: Any]) async throws -> T {
         let data = try JSONSerialization.data(withJSONObject: body)
-        return try JSONDecoder().decode(T.self, from: try await call(path, method: "POST", body: data, ctype: "application/json"))
+        return try await Self.decode(try await call(path, method: "POST", body: data, ctype: "application/json"))
     }
 
     func raw<T: Decodable>(_ path: String, _ data: Data, ctype: String, headers: [String: String] = [:]) async throws -> T {
-        try JSONDecoder().decode(T.self, from: try await call(path, method: "POST", body: data, ctype: ctype, headers: headers))
+        try await Self.decode(try await call(path, method: "POST", body: data, ctype: ctype, headers: headers))
     }
 
     /// Поток событий. Каждое событие — JSON, как строка «data: …» в SSE.

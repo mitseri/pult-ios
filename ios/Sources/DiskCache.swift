@@ -10,10 +10,15 @@ enum DiskCache {
         dir.appendingPathComponent(name.replacingOccurrences(of: "/", with: "_") + ".json")
     }
 
+    /// Запись идёт в фоне и по очереди: сохранение ленты не должно подвешивать экран.
+    private static let queue = DispatchQueue(label: "pult.diskcache", qos: .utility)
+
     static func save<T: Encodable>(_ value: T, _ name: String) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? data.write(to: file(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        queue.async {
+            guard let data = try? JSONEncoder().encode(value) else { return }
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? data.write(to: file(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
     }
 
     static func load<T: Decodable>(_ name: String) -> T? {
@@ -21,5 +26,5 @@ enum DiskCache {
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    static func clear() { try? FileManager.default.removeItem(at: dir) }
+    static func clear() { queue.async { try? FileManager.default.removeItem(at: dir) } }
 }

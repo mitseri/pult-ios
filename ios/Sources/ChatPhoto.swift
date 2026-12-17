@@ -98,7 +98,11 @@ struct ChatPhoto: View {
         for wait in [0, 2, 5, 10] {
             try? await Task.sleep(for: .seconds(wait))
             if Task.isCancelled { return nil }
-            if let d = try? await store.api.data("/api/media?s=1&chat=\(c)&p=\(p)"), let im = UIImage(data: d) {
+            if let d = try? await store.api.data("/api/media?s=1&chat=\(c)&p=\(p)"),
+               let im = await Task.detached(priority: .userInitiated, operation: { () -> UIImage? in
+                   guard let raw = UIImage(data: d) else { return nil }
+                   return raw.preparingForDisplay() ?? raw          // распаковка не на потоке экрана
+               }).value {
                 cache.setObject(im, forKey: key)
                 return im
             }

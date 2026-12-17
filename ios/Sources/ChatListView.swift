@@ -186,12 +186,13 @@ struct ChatListView: View {
             groups
         } else {
             let live = store.chats.filter { ($0.archive ?? 0) == 0 }
-            let list = mode == "mine" ? live.filter { favs.contains($0.id) } : live
+            let fv = favs
+            let list = mode == "mine" ? live.filter { fv.contains($0.id) } : live
             if list.isEmpty && mode == "mine" {
                 Text("Здесь пока пусто. Зажми любой чат и выбери «В мои» — он появится в этой вкладке.")
                     .font(.footnote).foregroundStyle(Color.pDim).padding(.horizontal, 20).padding(.top, 8)
             } else {
-                chatList(list)
+                chatList(list, fv)
             }
             if mode != "mine" { archive }
         }
@@ -205,7 +206,7 @@ struct ChatListView: View {
                     .font(.footnote.weight(.medium)).foregroundStyle(Color.pDim)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
-            if showArchive { chatList(old) }
+            if showArchive { chatList(old, favs) }
         }
     }
 
@@ -216,10 +217,11 @@ struct ChatListView: View {
         var latest: [String: Double] = [:]
         for (k, v) in d { latest[k] = v.map { $0.last_at ?? 0 }.max() ?? 0 }
         let names = d.keys.sorted { (latest[$0] ?? 0) > (latest[$1] ?? 0) }
+        let opened = openGroups, fv = favs          // читаем настройки один раз за перерисовку, а не на каждый проект и чат
         return LazyVStack(spacing: 8) {
             ForEach(names, id: \.self) { name in
                 let items = d[name]!
-                let isOpen = openGroups.contains(name)
+                let isOpen = opened.contains(name)
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
                         Button {
@@ -256,7 +258,7 @@ struct ChatListView: View {
                         .accessibilityLabel(isOpen ? "Свернуть \(name)" : "Развернуть \(name)")
                     }
                     if isOpen {
-                        chatList(items).padding(.bottom, 10)
+                        chatList(items, fv).padding(.bottom, 10)
                             .transition(.opacity)
                     }
                 }
@@ -273,12 +275,12 @@ struct ChatListView: View {
         .modifier(ProjectDialogs(ask: $projectAsk))
     }
 
-    @ViewBuilder private func chatList(_ list: [ChatItem]) -> some View {
+    @ViewBuilder private func chatList(_ list: [ChatItem], _ fv: Set<String>) -> some View {
         if layout == "tiles" {
             GlassGroup {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
                     ForEach(list) { c in
-                        NavigationLink(value: c.id) { ChatTile(chat: c, fav: favs.contains(c.id)) }.buttonStyle(GlassPress()).pScroll3D()
+                        NavigationLink(value: c.id) { ChatTile(chat: c, fav: fv.contains(c.id)) }.buttonStyle(GlassPress())
                             .contextMenu { favButton(c) }
                     }
                 }
@@ -287,7 +289,7 @@ struct ChatListView: View {
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(list) { c in
-                    NavigationLink(value: c.id) { ChatRow(chat: c, fav: favs.contains(c.id)) }.buttonStyle(GlassPress())
+                    NavigationLink(value: c.id) { ChatRow(chat: c, fav: fv.contains(c.id)) }.buttonStyle(GlassPress())
                         .contextMenu { favButton(c) }
                     Rectangle().fill(Color.pLine).frame(height: 1)
                 }
@@ -334,7 +336,7 @@ struct Summary: View {
     var body: some View {
         let live = store.chats.filter { ($0.archive ?? 0) == 0 }
         let st = live.map { store.status($0) }
-        let busy = live.filter { store.status($0) != .free }
+        let busy = zip(live, st).filter { $0.1 != .free }.map { $0.0 }
         VStack(spacing: 0) {
             Button { withAnimation(.snappy) { open.toggle() } } label: {
                 HStack(spacing: 12) {

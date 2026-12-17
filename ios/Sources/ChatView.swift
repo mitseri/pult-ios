@@ -47,6 +47,8 @@ struct ChatView: View {
     @State private var below = false      // конец ленты ушёл за экран
     @State private var loading = false    // запрос ленты в пути
     @State private var again = false      // пока шёл запрос, пришло новое событие
+    @State private var synced = false     // лента уже скачана целиком — дальше дочитываем только новое
+    @State private var draftJob: Task<Void, Never>?
     @State private var scrollJob: Task<Void, Never>?
     @State private var entered = false    // вниз при входе — только один раз, не при возврате с других экранов
     @State private var trace = ScrollTrace()
@@ -78,23 +80,39 @@ struct ChatView: View {
             }
         }
         .onChange(of: showLater) { _, on in if !on { Task { await countLater() } } }
-        .onChange(of: text) { old, new in if old.isEmpty && new == "/" { showSkills = true } }
+        .onChange(of: text) { old, new in
+            if old.isEmpty && new == "/" { showSkills = true }
+            // Черновик пишем не на каждую букву, а когда набор приостановился.
+            draftJob?.cancel()
+            draftJob = Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled { ChatDrafts.save(chatID, text, attached) }
+            }
+        }
         .onChange(of: store.feedTick) { _, _ in
             // Событие чужого чата ленту этого не трогает.
             if let s = store.feedSid, s != chatID, s != chat?.last_sid { return }
+            if store.feedSid == nil { synced = false }      // связь восстановилась — сверяем ленту целиком
             Task { await reload() }
         }
-        .onChange(of: feed) { _, _ in Task { await checkDrafts(force: false) } }
+        // Страницы выбора ищем, только когда в ленте появилось новое сообщение, а не на каждую её правку.
+        .onChange(of: "\(feed.count).\(feed.last?.k ?? "")") { _, _ in Task { await checkDrafts(force: false) } }
         .onChange(of: vybor) { _, v in if v == nil { Task { await checkDrafts(force: true) } } }
         .onChange(of: PushHub.shared.replyText) { _, _ in
             if let t = PushHub.shared.takeReply(for: chatID) { Task { await send(t) } }
         }
-        .onDisappear { locked = false; _ = recorder.stop(keep: false); VoicePlayer.shared.stop() }
+        .onDisappear {
+            locked = false; _ = recorder.stop(keep: false); VoicePlayer.shared.stop()
+            draftJob?.cancel(); ChatDrafts.save(chatID, text, attached)
+        }
         .onChange(of: photos) { _, items in Task { await attach(items) } }
         .photosPicker(isPresented: $showGallery, selection: $photos, maxSelectionCount: 5, matching: .images)
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { img in
-                if let jpeg = img.jpegData(compressionQuality: 0.85) { Task { await attachData(jpeg, name: "photo_\(Int(Date().timeIntervalSince1970)).jpg") } }
+                Task {                                        // сжатие снимка — не на потоке экрана
+                    let jpeg = await Task.detached(priority: .userInitiated) { img.jpegData(compressionQuality: 0.85) }.value
+                    if let jpeg { await attachData(jpeg, name: "photo_\(Int(Date().timeIntervalSince1970)).jpg") }
+                }
             }
             .ignoresSafeArea()
         }
@@ -104,12 +122,11 @@ struct ChatView: View {
                 for u in urls {
                     let ok = u.startAccessingSecurityScopedResource()
                     defer { if ok { u.stopAccessingSecurityScopedResource() } }
-                    guard let data = try? Data(contentsOf: u) else { self.error = "Не удалось прочитать файл"; continue }
+                    guard let data = await Task.detached(priority: .userInitiated, operation: { try? Data(contentsOf: u) }).value else { self.error = "Не удалось прочитать файл"; continue }
                     await attachData(data, name: u.lastPathComponent)
                 }
             }
         }
-        .onChange(of: text) { _, t in ChatDrafts.save(chatID, t, attached) }
         .onChange(of: attached) { _, a in ChatDrafts.save(chatID, text, a) }
     }
 
@@ -118,12 +135,13 @@ struct ChatView: View {
     }
 
     /// Высота длинной ленты уточняется по ходу отрисовки — докручиваем несколько раз; новый вызов отменяет прежний.
+    /// Палец на ленте тоже отменяет докрутку: человек листает — вниз не тянем.
     private func toEnd(_ proxy: ScrollViewProxy, why: String = "") {
         ProblemLog.add("лента: вниз по команде (\(why)), сообщений \(feed.count)")
         sendTrace()
         scrollJob?.cancel()
         scrollJob = Task { @MainActor in
-            for ms in [0, 80, 250, 600, 1200] {
+            for ms in [0, 100, 350, 800] {
                 try? await Task.sleep(for: .milliseconds(ms))
                 if Task.isCancelled { return }
                 proxy.scrollTo("end", anchor: .bottom)
@@ -156,6 +174,7 @@ struct ChatView: View {
                 }
                 // defaultScrollAnchor(.bottom) убран: на iOS 17 он тянет вниз при любом росте ленты (строка «работаю»). Вход в чат — toEnd в onAppear.
                 .scrollDismissesKeyboard(.interactively)
+                .modifier(OnUserScroll { scrollJob?.cancel() })
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in trace.note("клава+") }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in trace.note("клава-") }
                 .onChange(of: feed.last?.k) { _, _ in trace.note("новое \(feed.last?.who ?? "-") всего \(feed.count)") }
@@ -182,7 +201,9 @@ struct ChatView: View {
                     PushClear.chat(chatID)
                     if entered { trace.note("экран снова виден"); ProblemLog.add("лента: экран снова виден"); sendTrace() } else { entered = true; trace.press(); toEnd(proxy, why: "вход в чат") }
                 }
-                .onChange(of: scenePhase) { _, p in if p == .active { PushClear.chat(chatID) } }
+                .onChange(of: scenePhase) { _, p in
+                    if p == .active { PushClear.chat(chatID) } else { draftJob?.cancel(); ChatDrafts.save(chatID, text, attached) }
+                }
                 .onChange(of: feed.count) { _, _ in PushClear.chat(chatID) }
             }
             if let error {
@@ -447,27 +468,48 @@ struct ChatView: View {
     private func load() async {
         if store.demo { feed = Demo.feed; return }
         do {
-            let r: FeedReply = try await store.api.get("/api/feed?chat=\(chatID)&n=60")
-            // Локальная копия уходит, когда то же сообщение пришло с компьютера, а старше получаса — в любом случае: иначе висит внизу вечно.
-            let waiting = feed.filter { f in
-                guard f.k.hasPrefix("local."), Date().timeIntervalSince1970 - (f.at ?? 0) < 1800 else { return false }
-                let t = (f.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                return !r.items.contains { it in
-                    guard it.who == "me", (it.at ?? 0) >= (f.at ?? 0) - 120 else { return false }
-                    let x = (it.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    return x == t || x.contains(t) || t.contains(x)
-                }
+            // Лента уже скачана — просим у компа только то, что после последнего известного сообщения.
+            let known = feed.filter { !$0.k.hasPrefix("local.") }
+            var fresh: [FeedItem]?
+            if synced, let anchor = known.last {
+                let d: FeedReply = try await store.api.get("/api/feed?chat=\(chatID)&after=\(anchor.k)")
+                if d.items.first?.k == anchor.k { fresh = Array(known.dropLast()) + d.items }
             }
-            let shown = keptAbove(r.items) + waiting
-            if shown != feed { feed = shown }
-            DiskCache.save(r.items + waiting, "feed-" + chatID)
-            if let last = r.items.last(where: { $0.who != "tool" }), let at = last.at {
-                store.markRead(chatID, at: max(at, chat?.last_at ?? 0))
+            if let fresh {
+                apply(fresh, recent: Array(fresh.suffix(80)), merged: true)
+            } else {
+                let r: FeedReply = try await store.api.get("/api/feed?chat=\(chatID)&n=60")
+                apply(r.items, recent: r.items, merged: false)
+                synced = true
             }
             error = nil
         } catch {
             // Моргнула связь — не пугаем: после переподключения лента дочитается сама.
             if feed.isEmpty && store.online { self.error = error.localizedDescription }
+        }
+    }
+
+    /// Подставляет свежую ленту. recent — её хвост с компа: по нему убираем локальные копии и отмечаем прочитанное.
+    private func apply(_ items: [FeedItem], recent: [FeedItem], merged: Bool) {
+        do {
+            // Локальная копия уходит, когда то же сообщение пришло с компьютера, а старше получаса — в любом случае: иначе висит внизу вечно.
+            let waiting = feed.filter { f in
+                guard f.k.hasPrefix("local."), Date().timeIntervalSince1970 - (f.at ?? 0) < 1800 else { return false }
+                let t = (f.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return !recent.contains { it in
+                    guard it.who == "me", (it.at ?? 0) >= (f.at ?? 0) - 120 else { return false }
+                    let x = (it.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    return x == t || x.contains(t) || t.contains(x)
+                }
+            }
+            let shown = (merged ? items : keptAbove(items)) + waiting
+            if shown != feed {
+                feed = shown
+                DiskCache.save(Array(items.suffix(60)) + waiting, "feed-" + chatID)
+            }
+            if let last = recent.last(where: { $0.who != "tool" }), let at = last.at {
+                store.markRead(chatID, at: max(at, chat?.last_at ?? 0))
+            }
         }
     }
 
@@ -713,6 +755,7 @@ struct MessageView: View, Equatable {
     // Сообщение не менялось — не перерисовываем (разбор текста, ссылок, фото дорогой).
     static func == (a: MessageView, b: MessageView) -> Bool { a.m == b.m }
     @AppStorage("chatFont") private var chatFont = 15.0
+    @State private var selecting: SelText?
     private var textFont: Font { .system(size: UIFontMetrics.default.scaledValue(for: chatFont)) }
 
     /// « · 14:32» сегодня, « · 12 дек., 14:32» в другой день.
@@ -747,41 +790,40 @@ struct MessageView: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.horizontal, 12)
         } else {
-            let vy = VyborRef.parse(m.text ?? "")
-            let parsed = Choices.parse(vy.text)
-            let photos = ChatPhoto.paths(in: parsed.text)
-            let shown = photos.isEmpty ? parsed.text : ChatPhoto.strip(parsed.text)
-            VStack(alignment: m.who == "me" ? .trailing : .leading, spacing: 8) {
-                Text((m.who == "me" ? "Вы" : "Ответ") + Self.stamp(m.at))
-                    .font(.caption2.weight(.bold)).foregroundStyle(m.who == "me" ? Color.pDim : Color.pBlue)
+            let me = m.who == "me"
+            let p = Self.parts(m.text ?? "", me: me)
+            VStack(alignment: me ? .trailing : .leading, spacing: 8) {
+                Text((me ? "Вы" : "Ответ") + Self.stamp(m.at))
+                    .font(.caption2.weight(.bold)).foregroundStyle(me ? Color.pDim : Color.pBlue)
                     .padding(.horizontal, 6).padding(.bottom, -4)
-                ForEach(Array(CopyBlocks.split(shown).enumerated()), id: \.offset) { _, seg in
+                ForEach(Array(p.segs.enumerated()), id: \.offset) { i, seg in
                     if seg.code {
                         CopyCard(text: seg.text, plain: seg.plain)
                     } else {
-                        Text(markdown(seg.text))
+                        // Выделения текста прямо в ленте нет: на длинных ответах оно тормозило прокрутку. Оно в меню по долгому нажатию.
+                        blocks(p.blocks[i])
                             .font(textFont)
-                            .textSelection(.enabled)
-                            .foregroundStyle(m.who == "me" ? Color.pMeText : Color.pText)
+                            .foregroundStyle(me ? Color.pMeText : Color.pText)
                             .padding(.horizontal, 14).padding(.vertical, 9)
-                            .background { if m.who == "me" { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.pMe) } }
-                            .modifier(BubbleGlass(on: m.who != "me"))
+                            .background { if me { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.pMe) } }
+                            .modifier(BubbleGlass(on: !me))
                             .overlay {
                                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(m.who == "me" ? Color.pMeText.opacity(0.35) : Color.pBlue.opacity(0.55), lineWidth: 1.2)
+                                    .strokeBorder(me ? Color.pMeText.opacity(0.35) : Color.pBlue.opacity(0.55), lineWidth: 1.2)
                             }
                             .contextMenu {
+                                Button { UIPasteboard.general.string = seg.text } label: { Label("Скопировать текст", systemImage: "doc.on.doc") }
+                                Button { selecting = SelText(text: seg.text) } label: { Label("Выделить текст", systemImage: "text.cursor") }
                                 ForEach(LinksStore.urls(in: seg.text), id: \.self) { u in
                                     Button { LinksStore.shared.add(url: u) } label: {
                                         Label("В «Ссылки»: " + (URL(string: u)?.host ?? u), systemImage: "link.badge.plus")
                                     }
                                 }
-                                Button { UIPasteboard.general.string = seg.text } label: { Label("Скопировать текст", systemImage: "doc.on.doc") }
                             }
                     }
                 }
-                ForEach(photos, id: \.self) { ChatPhoto(path: $0) }
-                if let v = vy.ref {
+                ForEach(p.photos, id: \.self) { ChatPhoto(path: $0) }
+                if let v = p.ref {
                     Button { onVybor(v) } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "list.bullet.rectangle").font(.title3)
@@ -799,7 +841,7 @@ struct MessageView: View, Equatable {
                     }
                     .buttonStyle(GlassPress())
                 }
-                if let c = parsed.choices {
+                if let c = p.choices {
                     VStack(alignment: .leading, spacing: 6) {
                         if !c.q.isEmpty { Text(c.q).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pFog) }
                         ForEach(c.options, id: \.self) { o in
@@ -813,11 +855,62 @@ struct MessageView: View, Equatable {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: m.who == "me" ? .trailing : .leading)
-            .padding(.leading, m.who == "me" ? 56 : 12)       // свои — справа с отступом, ответы — во всю ширину слева
-            .padding(.trailing, m.who == "me" ? 12 : 24)
-            .padding(.top, m.who == "me" ? 8 : 0)
+            .frame(maxWidth: .infinity, alignment: me ? .trailing : .leading)
+            .padding(.leading, me ? 56 : 12)       // свои — справа с отступом, ответы — во всю ширину слева
+            .padding(.trailing, me ? 12 : 24)
+            .padding(.top, me ? 8 : 0)
+            .sheet(item: $selecting) { SelectSheet(text: $0.text) }
         }
+    }
+
+    /// Ответ по частям: абзацы, заголовки, списки, таблицы — каждая часть своим небольшим текстом.
+    @ViewBuilder private func blocks(_ list: [MDBlock]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(Array(list.enumerated()), id: \.offset) { _, b in
+                switch b {
+                case .para(let t):
+                    Text(markdown(t))
+                case .head(let level, let t):
+                    Text(markdown(t))
+                        .font(.system(size: UIFontMetrics.default.scaledValue(for: chatFont + (level == 1 ? 5 : level == 2 ? 3 : 1)), weight: .bold))
+                        .padding(.top, 3)
+                case .item(let mark, let t, let level):
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text(mark).monospacedDigit().opacity(0.6)
+                        Text(markdown(t))
+                    }
+                    .padding(.leading, CGFloat(level) * 14)
+                case .table(let rows):
+                    TableBlock(rows: rows, cell: markdown)
+                case .rule:
+                    Rectangle().fill(Color.pLine).frame(height: 1).padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
+    /// Разобранное сообщение: выбор, фото, куски кода и части текста. Считаем один раз, а не при каждой прокрутке.
+    struct Parts {
+        let ref: VyborRef?
+        let choices: Choices?
+        let photos: [String]
+        let segs: [CopyBlocks.Seg]
+        let blocks: [[MDBlock]]
+    }
+    private static var partsCache: [String: Parts] = [:]
+    static func parts(_ text: String, me: Bool) -> Parts {
+        let key = (me ? "m" : "a") + text
+        if let c = partsCache[key] { return c }
+        let vy = VyborRef.parse(text)
+        let parsed = Choices.parse(vy.text)
+        let photos = ChatPhoto.paths(in: parsed.text)
+        let segs = CopyBlocks.split(photos.isEmpty ? parsed.text : ChatPhoto.strip(parsed.text))
+        // Свои сообщения показываем как набраны; разметку разбираем только в ответах.
+        let blocks: [[MDBlock]] = segs.map { $0.code ? [] : (me ? [MDBlock.para($0.text)] : MDBlocks.parse($0.text)) }
+        let r = Parts(ref: vy.ref, choices: parsed.choices, photos: photos, segs: segs, blocks: blocks)
+        if partsCache.count > 300 { partsCache.removeAll() }
+        partsCache[key] = r
+        return r
     }
 
     /// Разбор разметки дорогой, а лента перерисовывается часто: готовые куски держим в памяти.
@@ -859,6 +952,7 @@ private struct CopyCard: View {
     let text: String
     let plain: Bool
     @State private var done = false
+    @State private var selecting: SelText?
     @AppStorage("chatFont") private var chatFont = 15.0
 
     var body: some View {
@@ -866,8 +960,11 @@ private struct CopyCard: View {
             Text(text)
                 .font(plain ? .system(size: UIFontMetrics.default.scaledValue(for: chatFont)) : .footnote.monospaced())
                 .foregroundStyle(Color.pText)
-                .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .contextMenu {
+                    Button { selecting = SelText(text: text) } label: { Label("Выделить текст", systemImage: "text.cursor") }
+                }
             HStack(spacing: 8) {
                 Button {
                     UIPasteboard.general.string = text
@@ -891,6 +988,166 @@ private struct CopyCard: View {
         }
         .padding(12)
         .background(Color.pPanel.opacity(0.94), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .sheet(item: $selecting) { SelectSheet(text: $0.text) }
+    }
+}
+
+/// Часть ответа.
+enum MDBlock: Hashable {
+    case para(String)
+    case head(Int, String)
+    case item(String, String, Int)      // значок, текст, вложенность
+    case table([[String]])
+    case rule
+}
+
+/// Режет текст ответа на части: заголовки, пункты списков, таблицы, абзацы.
+enum MDBlocks {
+    static func parse(_ text: String) -> [MDBlock] {
+        var out: [MDBlock] = []
+        var para: [String] = []
+        func flush() {
+            let t = para.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { out.append(.para(t)) }
+            para = []
+        }
+        let lines = text.components(separatedBy: "\n")
+        var i = 0
+        while i < lines.count {
+            let raw = lines[i]
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let indent = raw.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+            i += 1
+            if line.isEmpty { flush(); continue }
+            // таблица: строка с | и под ней разделитель |---|
+            if line.hasPrefix("|"), i < lines.count, isDivider(lines[i]) {
+                flush()
+                var rows = [cells(line)]
+                i += 1
+                while i < lines.count, lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("|") {
+                    rows.append(cells(lines[i]))
+                    i += 1
+                }
+                out.append(.table(rows))
+                continue
+            }
+            let hashes = line.prefix { $0 == "#" }.count
+            if (1...4).contains(hashes), line.dropFirst(hashes).hasPrefix(" ") {
+                flush()
+                out.append(.head(hashes, line.dropFirst(hashes).trimmingCharacters(in: .whitespaces)))
+                continue
+            }
+            if line.count >= 3, Set(line).count == 1, let ch = line.first, "-*_".contains(ch) {
+                flush()
+                out.append(.rule)
+                continue
+            }
+            let level = min(indent / 2, 3)
+            if let first = line.first, "-*+•".contains(first), line.dropFirst().hasPrefix(" ") {
+                flush()
+                out.append(.item("•", line.dropFirst(2).trimmingCharacters(in: .whitespaces), level))
+                continue
+            }
+            let digits = line.prefix { $0.isNumber }
+            if (1...3).contains(digits.count) {
+                let rest = line.dropFirst(digits.count)
+                if let dot = rest.first, dot == "." || dot == ")", rest.dropFirst().hasPrefix(" ") {
+                    flush()
+                    out.append(.item(String(digits) + ".", rest.dropFirst(2).trimmingCharacters(in: .whitespaces), level))
+                    continue
+                }
+            }
+            // продолжение пункта списка: строка с отступом сразу под ним
+            if para.isEmpty, indent >= 2, case .item(let mark, let t, let lv)? = out.last {
+                out[out.count - 1] = .item(mark, t + "\n" + line, lv)
+                continue
+            }
+            para.append(raw)
+        }
+        flush()
+        return out
+    }
+
+    private static func isDivider(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        return t.hasPrefix("|") && t.contains("-") && t.allSatisfy { "|-: ".contains($0) }
+    }
+
+    private static func cells(_ s: String) -> [String] {
+        var t = s.trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix("|") { t.removeFirst() }
+        if t.hasSuffix("|") { t.removeLast() }
+        return t.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+}
+
+/// Таблица из ответа. Широкая листается вбок, не ломая ленту.
+private struct TableBlock: View {
+    let rows: [[String]]
+    let cell: (String) -> AttributedString
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 7) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, c in
+                            Text(cell(c))
+                                .fontWeight(r == 0 ? .semibold : .regular)
+                                .frame(maxWidth: 240, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if r == 0 {
+                        Rectangle().fill(Color.pLine).frame(height: 1)
+                            .gridCellColumns(max(row.count, 1)).gridCellUnsizedAxes(.horizontal)
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+}
+
+struct SelText: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
+/// Лист с текстом сообщения, где его можно выделить по кускам.
+struct SelectSheet: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SelectableText(text: text)
+                .padding(.horizontal, 12)
+                .navigationTitle("Выделить текст")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Готово") { dismiss() } } }
+        }
+    }
+}
+
+private struct SelectableText: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let v = UITextView()
+        v.isEditable = false
+        v.isSelectable = true
+        v.backgroundColor = .clear
+        v.font = .preferredFont(forTextStyle: .body)
+        v.adjustsFontForContentSizeCategory = true
+        v.dataDetectorTypes = [.link]
+        v.textContainerInset = UIEdgeInsets(top: 12, left: 0, bottom: 24, right: 0)
+        v.text = text
+        return v
+    }
+
+    func updateUIView(_ v: UITextView, context: Context) {
+        if v.text != text { v.text = text }
     }
 }
 
@@ -951,7 +1208,7 @@ private struct FeedList: View, Equatable {
     /// Все фото ленты по порядку, без повторов.
     private var photos: [String] {
         var seen = Set<String>()
-        return feed.filter { $0.who != "tool" }.flatMap { ChatPhoto.paths(in: $0.text ?? "") }.filter { seen.insert($0).inserted }
+        return feed.filter { $0.who != "tool" }.flatMap { MessageView.parts($0.text ?? "", me: $0.who == "me").photos }.filter { seen.insert($0).inserted }
     }
 }
 
@@ -980,7 +1237,22 @@ private struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
-private struct FeedBottomKey: PreferenceKey {
+private /// Человек тронул ленту (iOS 18+) — сообщаем, чтобы отменить докрутку вниз.
+private struct OnUserScroll: ViewModifier {
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting { action() }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+struct FeedBottomKey: PreferenceKey {
     static var defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }

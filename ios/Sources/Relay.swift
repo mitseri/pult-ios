@@ -72,7 +72,8 @@ enum B64 {
 }
 
 /// Ключи одного подключения: X25519 (стат.+разовые) -> HKDF-SHA256 -> ChaCha20-Poly1305, счётчик в nonce.
-final class E2ESession {
+/// tx/ntx трогает только очередь отправки, rx/nrx — только цикл чтения, поэтому класс можно передавать между потоками.
+final class E2ESession: @unchecked Sendable {
     private let tx: SymmetricKey
     private let rx: SymmetricKey
     private var ntx: UInt64 = 0
@@ -372,11 +373,14 @@ final class RelayConn {
             while true {
                 let frame = try await recv(ws)
                 guard let s = sess, self.ws === ws else { return }
-                if (try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any])?["t"] as? String == "pc" {
+                // Расшифровка и разбор — не на потоке экрана: большой ответ не должен подвешивать прокрутку.
+                let m = try await Task.detached(priority: .userInitiated) { try Self.unpack(frame, s) }.value
+                guard self.ws === ws else { return }
+                if case .pcGone = m {
                     // ПК вышел или переподключился: старое рукопожатие больше не действует
                     return drop(APIError(message: "Компьютер переподключается"))
                 }
-                dispatch(try s.open(frame))
+                dispatch(m)
             }
         } catch {
             if self.ws === ws {                      // старое, уже брошенное соединение не должно рвать новое
@@ -386,22 +390,53 @@ final class RelayConn {
         }
     }
 
-    private func dispatch(_ m: [String: Any]) {
-        guard let id = m["id"] as? Int else { return }
-        if let ev = m["ev"] as? String { greeted.insert(id); streams[id]?.yield(ev); return }
-        if m["end"] != nil { streams.removeValue(forKey: id)?.finish(throwing: APIError(message: "поток закрыт")); return }
-        let status = m["s"] as? Int ?? 0
-        if let j = m["j"] as? String {
-            waiters.removeValue(forKey: id)?.resume(returning: (status, Data(j.utf8)))
-            return
+    private enum Incoming: Sendable {
+        case pcGone, skip
+        case event(Int, String)
+        case end(Int)
+        case json(Int, Int, Data)
+        case part(Int, Int, Int, Int, String)      // id, статус, номер, всего, кусок
+    }
+
+    /// Кадр -> готовое сообщение. Вызывается строго по одному из цикла чтения, поэтому счётчик кадров идёт по порядку.
+    nonisolated private static func unpack(_ frame: String, _ s: E2ESession) throws -> Incoming {
+        if frame.utf8.count < 400,
+           (try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any])?["t"] as? String == "pc" {
+            return .pcGone
         }
+        let m = try s.open(frame)
+        guard let id = m["id"] as? Int else { return .skip }
+        if let ev = m["ev"] as? String { return .event(id, ev) }
+        if m["end"] != nil { return .end(id) }
+        let status = m["s"] as? Int ?? 0
+        if let j = m["j"] as? String { return .json(id, status, Data(j.utf8)) }
         if let raw = m["raw"] as? String, let i = m["part"] as? Int, let of = m["of"] as? Int {
+            return .part(id, status, i, of, raw)
+        }
+        return .skip
+    }
+
+    private func dispatch(_ m: Incoming) {
+        switch m {
+        case .pcGone, .skip:
+            return
+        case .event(let id, let ev):
+            greeted.insert(id)
+            streams[id]?.yield(ev)
+        case .end(let id):
+            streams.removeValue(forKey: id)?.finish(throwing: APIError(message: "поток закрыт"))
+        case .json(let id, let status, let data):
+            waiters.removeValue(forKey: id)?.resume(returning: (status, data))
+        case .part(let id, let status, let i, let of, let raw):
             var got = parts[id] ?? [:]
             got[i] = raw
             if got.count < of { parts[id] = got; return }
             parts[id] = nil
-            let joined = (0..<of).map { got[$0] ?? "" }.joined()
-            waiters.removeValue(forKey: id)?.resume(returning: (status, Data(base64Encoded: joined) ?? Data()))
+            guard let waiter = waiters.removeValue(forKey: id) else { return }
+            Task.detached(priority: .userInitiated) {          // склейка и base64 — тоже не на потоке экрана
+                let joined = (0..<of).map { got[$0] ?? "" }.joined()
+                waiter.resume(returning: (status, Data(base64Encoded: joined) ?? Data()))
+            }
         }
     }
 
@@ -425,13 +460,25 @@ final class RelayConn {
         st.values.forEach { $0.finish(throwing: error) }
     }
 
-    private func send(_ obj: [String: Any]) async throws {
+    /// Одна очередь на всю отправку: шифрование и передача сокету идут строго по порядку, но не на потоке экрана.
+    private static let sendQ = DispatchQueue(label: "pult.relay.send", qos: .userInitiated)
+
+    private func send(_ obj: [String: Any], body: Data? = nil) async throws {
         guard let ws, let sess else { throw APIError(message: "Нет связи") }
-        // Отдаём сокету сразу после шифрования, без переключения потоков: номера кадров должны идти по порядку.
-        let frame = try sess.seal(obj)
+        let q = Self.sendQ
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-            ws.send(.string(frame)) { e in
-                if let e { c.resume(throwing: e) } else { c.resume() }
+            q.async {
+                do {
+                    var o = obj
+                    if let body { o["raw"] = body.base64EncodedString() }
+                    // Сокету отдаём сразу после шифрования, в той же очереди: номера кадров должны идти по порядку.
+                    let frame = try sess.seal(o)
+                    ws.send(.string(frame)) { e in
+                        if let e { c.resume(throwing: e) } else { c.resume() }
+                    }
+                } catch {
+                    c.resume(throwing: error)
+                }
             }
         }
     }
@@ -466,7 +513,6 @@ final class RelayConn {
         nextId += 1
         var msg: [String: Any] = ["id": id, "m": method, "p": path]
         if let body {
-            msg["raw"] = body.base64EncodedString()
             msg["ct"] = ctype ?? "application/octet-stream"
         }
         if !headers.isEmpty { msg["h"] = headers }
@@ -474,7 +520,7 @@ final class RelayConn {
             waiters[id] = cont
             Task {
                 do {
-                    try await self.send(msg)
+                    try await self.send(msg, body: body)
                 } catch {
                     self.waiters.removeValue(forKey: id)?.resume(throwing: error)
                 }
