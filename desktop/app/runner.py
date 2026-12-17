@@ -235,7 +235,9 @@ def foreign(sid):
             parent = p.parent()
             old_pult = bool(parent and "-p" in cmd and "--input-format" in cmd and any(
                 a.replace("\\", "/").endswith(("rc_bot.py", "remote-control/core2/runner.py")) for a in parent.cmdline()))
-            return {"proc": p, "old_pult": old_pult, "idle": j.get("status") == "idle"}
+            # процесс пульта без хозяина: программу перезапустили посреди ответа, писать в него уже некому
+            lost = bool(parent is None and "-p" in cmd and "--input-format" in cmd)
+            return {"proc": p, "old_pult": old_pult, "lost": lost, "idle": j.get("status") == "idle"}
         except (OSError, ValueError, KeyError, TypeError, psutil.Error):
             pass
     return None
@@ -257,6 +259,12 @@ def claim(sid):
     """Можно ли писать в чат. None — можно, иначе ответ с отказом."""
     f = foreign(sid)
     if not f:
+        return None
+    if f["lost"]:
+        if not f["idle"]:
+            return {"error": "Чат доделывает ответ, начатый до перезапуска программы. Подожди, пока закончит, или нажми «Стоп» — и отправь ещё раз."}
+        kill_tree(f["proc"].pid)
+        log(f"чат {sid[:8]}: убран процесс, оставшийся без хозяина")
         return None
     if not f["old_pult"]:
         return {"error": "Этот чат сейчас открыт в другом окне (VS Code или телефон). Закрой его там — и пиши отсюда."}
@@ -745,7 +753,11 @@ def cmd_stop(d):
             return {"ok": True, "pend": "\n\n".join(q["texts"])}
     pr = PROCS.get(sid)
     if not pr or not pr.alive() or not pr.busy:
-        if foreign(sid):
+        f = foreign(sid)
+        if f and f["lost"]:
+            kill_tree(f["proc"].pid)
+            log(f"чат {sid[:8]}: остановлен процесс, оставшийся без хозяина")
+        elif f:
             return {"error": "Этот чат отвечает не здесь (старый пульт, VS Code или телефон) — останови его там."}
         set_state(sid, "idle")
         return {"ok": True, "pend": ""}
