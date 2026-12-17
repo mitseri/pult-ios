@@ -52,6 +52,8 @@ def view(d):
     with _lock:
         if wid in views:            # только окна с живым потоком событий
             views[wid] = chat
+    if chat:
+        clear(chat)
     return {"ok": True}
 
 
@@ -84,6 +86,32 @@ if ($t.tag) { $n.Tag = $t.tag; $n.Group = 'pult' }
 $id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show($n)
 """
+
+
+CLEAR_PS = r"""
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+$id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::History.Remove([Console]::In.ReadToEnd().Trim(), 'pult', $id)
+"""
+_shown = set()      # чаты, чья всплывашка ещё может висеть в центре уведомлений
+
+
+def clear(chat):
+    """Чат прочитан (в окне или на телефоне) — его всплывашку из центра уведомлений убираем."""
+    tag = (chat or "")[:60]
+    with _lock:
+        if not WIN or tag not in _shown:
+            return
+        _shown.discard(tag)
+
+    def run():
+        try:
+            enc = base64.b64encode(CLEAR_PS.encode("utf-16-le")).decode()
+            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc],
+                           input=tag.encode("ascii", "ignore"), capture_output=True, timeout=30, creationflags=NO_WINDOW)
+        except Exception as e:
+            log(f"уведомление: не убрал: {type(e).__name__}: {e}")
+    threading.Thread(target=run, daemon=True).start()
 
 
 def _esc(s):
@@ -121,6 +149,9 @@ def toast(title, body, chat="", vybor=False, quiet=False):
         try:
             enc = base64.b64encode(TOAST_PS.encode("utf-16-le")).decode()
             data = {"xml": toast_xml(title, body, "", vybor, quiet), "tag": (chat or "")[:60]}
+            if chat:
+                with _lock:
+                    _shown.add(chat[:60])
             r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc],
                                input=json.dumps(data).encode("ascii"),   # \uXXXX: кодировка консоли не испортит русский
                                capture_output=True, timeout=30, creationflags=NO_WINDOW)

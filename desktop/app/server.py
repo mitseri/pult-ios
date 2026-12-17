@@ -136,6 +136,7 @@ def mark_read(d):
     if not indexer.CHAT_ID.fullmatch(chat) or not isinstance(at, (int, float)) or not 0 < at < time.time() + 86400:
         raise ValueError("плохой запрос")
     indexer.submit(("read", chat, float(at)))
+    notify.clear(chat)
     return {"ok": True}
 
 

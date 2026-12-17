@@ -297,6 +297,7 @@ final class Store {
             if ev.items != nil || ev.gone != nil {
                 touched = applyChats(ev.items ?? [], gone: ev.gone ?? [])
                 if let r = ev.rev { rev = r }
+                clearReadPushes()
             } else {
                 let old = chats
                 await loadChats()
@@ -355,6 +356,7 @@ final class Store {
             }
             if let s = r.state { rev = s.rev }
             lastError = nil
+            clearReadPushes()
         } catch {
             lastError = error.localizedDescription
         }
@@ -376,6 +378,18 @@ final class Store {
     }
 
     /// Цифра на значке приложения: чаты, которые ждут ответа или ещё не прочитаны (так же считает компьютер).
+    /// Чат прочитан где угодно (и на компе) — его уведомления с экрана телефона убираем.
+    /// Зовём только на свежих данных с компа: по старому списку можно стереть новое уведомление.
+    private func clearReadPushes() {
+        let read = Set(chats.filter { ($0.read_at ?? 0) >= ($0.last_at ?? 0) && $0.state != "waiting_user" }.map(\.id))
+        guard !read.isEmpty else { return }
+        let c = UNUserNotificationCenter.current()
+        c.getDeliveredNotifications { list in
+            let ids = list.filter { read.contains(($0.request.content.userInfo["chat"] as? String) ?? "") }.map { $0.request.identifier }
+            if !ids.isEmpty { c.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
+    }
+
     private func updateBadge() {
         let since = Date().timeIntervalSince1970 - 3 * 86400
         let n = demo ? 0 : chats.filter { unread($0) || ($0.state == "waiting_user" && ($0.archive ?? 0) == 0 && ($0.last_at ?? 0) > since) }.count

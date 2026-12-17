@@ -614,7 +614,7 @@ def move(pr, text):
     new = str(uuid.uuid4())
     prev = OWN["chats"].get(pr.sid) or {}
     OWN["chats"][new] = {**{k: prev[k] for k in ("project", "name", "helper", "themes", "effort", *prefs.FLAGS, *prefs.LISTS) if k in prev},
-                         "model": pr.model, "born": time.time(), "from": pr.sid, "cwd": pr.cwd}
+                         "model": prefs_of(pr.sid)["model"], "born": time.time(), "from": pr.sid, "cwd": pr.cwd}   # модель — выбранная сейчас, а не та, с которой запущен процесс
     project_hint[new] = project_hint.get(pr.sid, "")
     try:
         npr = PROCS[new] = Proc(new, pr.cwd, True)
