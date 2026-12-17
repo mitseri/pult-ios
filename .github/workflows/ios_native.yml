@@ -25,13 +25,21 @@ jobs:
       - name: Generate project
         working-directory: ios
         run: xcodegen generate
-      - name: Build for simulator and take screenshots
+      - name: Build for simulator
         working-directory: ios
+        timeout-minutes: 30
         run: |
           xcodebuild -project Pult.xcodeproj -scheme Pult -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath $RUNNER_TEMP/dd \
             CODE_SIGNING_ALLOWED=NO build > $RUNNER_TEMP/b.log 2>&1 || { grep -E 'error:' $RUNNER_TEMP/b.log | sort -u | head -40; exit 1; }
           grep -E 'warning:' $RUNNER_TEMP/b.log | grep Sources | sort -u | head -20 || true
+      - name: Where the build stopped
+        if: failure()
+        run: tail -40 $RUNNER_TEMP/b.log | cut -c1-400
+      - name: Take screenshots
+        working-directory: ios
+        timeout-minutes: 25
+        run: |
           APP=$(find $RUNNER_TEMP/dd -name "App.app" -path "*iphonesimulator*" | head -1)
           test -d "$APP"
           UDID=$(xcrun simctl list devices available | grep -E "iPhone 1[67]" | head -1 | grep -oE "[0-9A-F-]{36}")
