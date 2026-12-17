@@ -153,7 +153,7 @@ struct ChatView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    FeedList(feed: feed, working: status == .working,
+                    FeedList(feed: feed, working: status == .working, sid: chat.map { $0.last_sid ?? $0.id },
                              onPick: { pick in Task { await send(pick) } }, onVybor: { vybor = $0 },
                              onEnd: { _ in })
                         .equatable()
@@ -750,6 +750,7 @@ struct ChatView: View {
 
 struct MessageView: View, Equatable {
     let m: FeedItem
+    var live = false            // текст ещё пишется: разбор в кэш не кладём
     let onPick: (String) -> Void
     let onVybor: (VyborRef) -> Void
     // Сообщение не менялось — не перерисовываем (разбор текста, ссылок, фото дорогой).
@@ -791,7 +792,7 @@ struct MessageView: View, Equatable {
             .padding(.horizontal, 12)
         } else {
             let me = m.who == "me"
-            let p = Self.parts(m.text ?? "", me: me)
+            let p = Self.parts(m.text ?? "", me: me, keep: !live)
             VStack(alignment: me ? .trailing : .leading, spacing: 8) {
                 Text((me ? "Вы" : "Ответ") + Self.stamp(m.at))
                     .font(.caption2.weight(.bold)).foregroundStyle(me ? Color.pDim : Color.pBlue)
@@ -898,7 +899,7 @@ struct MessageView: View, Equatable {
         let blocks: [[MDBlock]]
     }
     private static var partsCache: [String: Parts] = [:]
-    static func parts(_ text: String, me: Bool) -> Parts {
+    static func parts(_ text: String, me: Bool, keep: Bool = true) -> Parts {
         let key = (me ? "m" : "a") + text
         if let c = partsCache[key] { return c }
         let vy = VyborRef.parse(text)
@@ -908,6 +909,7 @@ struct MessageView: View, Equatable {
         // Свои сообщения показываем как набраны; разметку разбираем только в ответах.
         let blocks: [[MDBlock]] = segs.map { $0.code ? [] : (me ? [MDBlock.para($0.text)] : MDBlocks.parse($0.text)) }
         let r = Parts(ref: vy.ref, choices: parsed.choices, photos: photos, segs: segs, blocks: blocks)
+        guard keep else { return r }
         if partsCache.count > 300 { partsCache.removeAll() }
         partsCache[key] = r
         return r
@@ -1181,15 +1183,17 @@ private struct BubbleGlass: ViewModifier {
 private struct FeedList: View, Equatable {
     let feed: [FeedItem]
     let working: Bool
+    let sid: String?
     let onPick: (String) -> Void
     let onVybor: (VyborRef) -> Void
     let onEnd: (Bool) -> Void
 
-    static func == (a: FeedList, b: FeedList) -> Bool { a.working == b.working && a.feed == b.feed }
+    static func == (a: FeedList, b: FeedList) -> Bool { a.working == b.working && a.sid == b.sid && a.feed == b.feed }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 9) {
             ForEach(feed) { m in MessageView(m: m, onPick: onPick, onVybor: onVybor).equatable() }
+            if let sid { LiveBubble(sid: sid, working: working, shown: feed.last { $0.who != "me" && $0.who != "tool" }?.text) }
             if working {
                 HStack(spacing: 7) {
                     Circle().fill(Color.pMint).frame(width: 8, height: 8)
@@ -1209,6 +1213,28 @@ private struct FeedList: View, Equatable {
     private var photos: [String] {
         var seen = Set<String>()
         return feed.filter { $0.who != "tool" }.flatMap { MessageView.parts($0.text ?? "", me: $0.who == "me").photos }.filter { seen.insert($0).inserted }
+    }
+}
+
+/// Ответ, который Claude пишет прямо сейчас. Обновляется сам, остальная лента при этом не перерисовывается.
+private struct LiveBubble: View {
+    @Environment(Store.self) private var store
+    let sid: String
+    let working: Bool
+    let shown: String?          // последний ответ, уже лежащий в ленте
+
+    var body: some View {
+        if let l = store.live[sid] {
+            let text = l.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Этот кусок уже пришёл в ленту — второй раз не показываем.
+            let dup = text.isEmpty || (shown.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(text) } ?? false)
+            if !dup {
+                MessageView(m: FeedItem(k: "live", who: "claude", text: text), live: true, onPick: { _ in }, onVybor: { _ in })
+            }
+            if working, let tool = l.tools.last, !tool.isEmpty {
+                Text(tool).font(.caption.monospaced()).foregroundStyle(Color.pDim).lineLimit(1).padding(.horizontal, 14)
+            }
+        }
     }
 }
 

@@ -9,6 +9,10 @@ final class Store {
     var address: String = UserDefaults.standard.string(forKey: "address") ?? ""
     var paired: Bool
     var chats: [ChatItem] = [] { didSet { updateBadge() } }
+    /// Ответ, который пишется прямо сейчас: sid -> текст и последние действия. Читает только строка «печатает» в чате.
+    struct Live: Equatable { var text: String; var tools: [String] }
+    var live: [String: Live] = [:]
+    @ObservationIgnored private var liveAt: [String: Date] = [:]
     var run: [String: String] = [:]          // sid -> working / queued / waiting_user / error
     var online = false { didSet { watchOnline() } }
     var showOffline = false                  // связи нет дольше нескольких секунд — только тогда говорим об этом
@@ -272,6 +276,20 @@ final class Store {
         case "run":
             guard let sid = ev.sid else { return }
             if ev.state == "idle" { run[sid] = nil } else { run[sid] = ev.state }
+            if ev.state != "working" && ev.state != "sending" && live[sid] != nil {
+                // Ответ дописан: держим набранный текст ещё чуть-чуть, пока он не появится в ленте, — чтобы не мигнул.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    if self.run[sid] != "working" { self.live[sid] = nil; self.liveAt[sid] = nil }
+                }
+            }
+        case "partial":
+            guard let sid = ev.sid else { return }
+            // Комп шлёт текст 8 раз в секунду — экрану хватит пяти.
+            if let t = liveAt[sid], Date().timeIntervalSince(t) < 0.18 { return }
+            liveAt[sid] = Date()
+            let l = Live(text: ev.text ?? "", tools: ev.tools ?? [])
+            if live[sid] != l { live[sid] = l }
             if ev.state == "idle" || ev.state == "error" || ev.state == "waiting_user" { feedSid = sid; feedTick += 1 }
         case "chats":
             // Комп присылает только изменившиеся чаты — подставляем их, не перекачивая весь список.

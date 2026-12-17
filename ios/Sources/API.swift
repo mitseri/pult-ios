@@ -89,10 +89,12 @@ struct RunEvent: Decodable {
     var chat: String?
     var items: [ChatItem]?      // событие «chats»: только изменившиеся чаты
     var gone: [String]?
+    var text: String?           // событие «partial»: текст, который Claude пишет прямо сейчас
+    var tools: [String]?
 }
 
 extension RunEvent {
-    private enum Key: String, CodingKey { case type, sid, state, note, rev, chat, items, gone }
+    private enum Key: String, CodingKey { case type, sid, state, note, rev, chat, items, gone, text, tools }
 
     // В приветствии («hello») комп кладёт в state не строку, а объект. Раньше из-за этого всё приветствие
     // не разбиралось, и приложение считало, что связи нет, пока на компе что-нибудь не менялось.
@@ -106,6 +108,8 @@ extension RunEvent {
         chat = try? c.decode(String.self, forKey: .chat)
         items = try? c.decode([ChatItem].self, forKey: .items)
         gone = try? c.decode([String].self, forKey: .gone)
+        text = try? c.decode(String.self, forKey: .text)
+        tools = try? c.decode([String].self, forKey: .tools)
     }
 }
 
