@@ -116,7 +116,9 @@ struct ChatView: View {
     }
 
     /// Высота длинной ленты уточняется по ходу отрисовки — докручиваем несколько раз; новый вызов отменяет прежний.
-    private func toEnd(_ proxy: ScrollViewProxy) {
+    private func toEnd(_ proxy: ScrollViewProxy, why: String = "") {
+        ProblemLog.add("лента: вниз по команде (\(why)), сообщений \(feed.count)")
+        sendTrace()
         scrollJob?.cancel()
         scrollJob = Task { @MainActor in
             for ms in [0, 80, 250, 600, 1200] {
@@ -163,7 +165,7 @@ struct ChatView: View {
                 // Ниже есть сообщения — маленькая кнопка «в самый низ».
                 .overlay(alignment: .bottomTrailing) {
                     if below {
-                        Button { trace.press(); toEnd(proxy); sendTrace() } label: {
+                        Button { trace.press(); toEnd(proxy, why: "стрелка"); sendTrace() } label: {
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(Color.pText)
@@ -180,7 +182,7 @@ struct ChatView: View {
                 // Автопрокрутки нет: вниз только при входе в чат и по кнопке-стрелке.
                 .onAppear {
                     PushClear.chat(chatID)
-                    if entered { trace.note("экран снова виден") } else { entered = true; trace.press(); toEnd(proxy) }
+                    if entered { trace.note("экран снова виден"); ProblemLog.add("лента: экран снова виден"); sendTrace() } else { entered = true; trace.press(); toEnd(proxy, why: "вход в чат") }
                 }
                 .onChange(of: scenePhase) { _, p in if p == .active { PushClear.chat(chatID) } }
                 .onChange(of: feed.count) { _, _ in PushClear.chat(chatID) }
