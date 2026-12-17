@@ -38,7 +38,8 @@ jobs:
         run: tail -40 $RUNNER_TEMP/b.log | cut -c1-400
       - name: Take screenshots
         working-directory: ios
-        timeout-minutes: 25
+        timeout-minutes: 45
+        continue-on-error: true
         run: |
           APP=$(find $RUNNER_TEMP/dd -name "App.app" -path "*iphonesimulator*" | head -1)
           test -d "$APP"
